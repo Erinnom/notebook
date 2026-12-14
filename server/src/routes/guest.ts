@@ -1,0 +1,111 @@
+/**
+ * routes/guest.ts — accès invité par jeton de partage (openapi :
+ * resolveShare, guestRender, guestRenderStatus) + route auxiliaire
+ * `…/result`. Le jeton dans le chemin est la preuve : aucune cookie,
+ * aucun CSRF (openapi description).
+ */
+
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { AppDeps } from "../deps.js";
+import { gone, notFound } from "../lib/errors.js";
+import { parse } from "../lib/validate.js";
+import { tokenHash } from "../lib/ids.js";
+import {
+  findShareByTokenHash,
+  touchShareLastUsed,
+  type ShareWithContext,
+} from "../db/queries/shares.js";
+import { findRenderJobById } from "../db/queries/renderJobs.js";
+import { enqueueRender } from "../render/queue.js";
+import { readResultFile } from "../render/results.js";
+import { renderStatusJson, type RenderJobView } from "./render.js";
+
+const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+
+const RenderBody = z.object({
+  format: z.enum(["html", "pdf"]),
+  markdown: z.string().max(2 * 1024 * 1024),
+  pseudo: z.string().max(64).optional(),
+});
+
+/**
+ * Résout un jeton de partage : null si inconnu (format inclus),
+ * 410 si révoqué/expiré/document en corbeille. `last_used_at` au plus 1×/min.
+ */
+async function resolveGuestShare(
+  deps: AppDeps,
+  token: string,
+): Promise<ShareWithContext> {
+  const { pool } = deps;
+  if (!SHARE_TOKEN_RE.test(token)) throw notFound("Lien de partage introuvable");
+  const share = await findShareByTokenHash(pool, tokenHash(token));
+  if (!share) throw notFound("Lien de partage introuvable");
+  if (share.revoked_at !== null) throw gone("Lien révoqué");
+  if (share.expires_at !== null && share.expires_at.getTime() <= Date.now()) {
+    throw gone("Lien expiré");
+  }
+  if (share.doc_deleted) throw gone("Document mis à la corbeille");
+  await touchShareLastUsed(pool, share.id);
+  return share;
+}
+
+export async function guestRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
+  const { pool } = deps;
+
+  /* ------------------------------------------------- résoudre un lien */
+  app.get("/api/s/:token", async (request) => {
+    const token = (request.params as { token: string }).token;
+    const share = await resolveGuestShare(deps, token);
+    return {
+      documentId: share.document_id,
+      title: share.doc_title,
+      role: share.role,
+      expiresAt: share.expires_at ? share.expires_at.toISOString() : null,
+    };
+  });
+
+  /* ------------------------------------------------ rendu invité (202) */
+  app.post("/api/s/:token/render", async (request, reply) => {
+    const token = (request.params as { token: string }).token;
+    const share = await resolveGuestShare(deps, token);
+    const body = parse(RenderBody, request.body ?? {});
+    const result = await enqueueRender(deps, {
+      documentId: share.document_id,
+      format: body.format,
+      markdown: body.markdown,
+      requestedBy: { kind: "guest", shareId: share.id },
+    });
+    return reply.status(202).send({
+      jobId: result.jobId,
+      status: result.status,
+      reused: result.reused,
+    });
+  });
+
+  /* --------------------------------------------- statut rendu invité */
+  app.get("/api/s/:token/renders/:jobId", async (request) => {
+    const token = (request.params as { token: string }).token;
+    const share = await resolveGuestShare(deps, token);
+    const job = await findRenderJobById(pool, (request.params as { jobId: string }).jobId);
+    if (!job || job.document_id !== share.document_id) throw notFound("Tâche introuvable");
+    return renderStatusJson(job as RenderJobView, `/api/s/${token}/renders`);
+  });
+
+  /* ------------------------- résultat (route auxiliaire, invité) */
+  app.get("/api/s/:token/renders/:jobId/result", async (request, reply) => {
+    const params = request.params as { token: string; jobId: string };
+    const share = await resolveGuestShare(deps, params.token);
+    const job = await findRenderJobById(pool, params.jobId);
+    if (!job || job.document_id !== share.document_id || job.status !== "done") {
+      throw notFound("Résultat introuvable");
+    }
+    const file = await readResultFile(deps.config.RESULTS_DIR, job.result_path);
+    if (!file) throw notFound("Résultat introuvable");
+    return reply
+      .header("Content-Type", file.contentType)
+      .header("Content-Length", file.body.byteLength)
+      .header("Cache-Control", "private, no-store")
+      .send(file.body);
+  });
+}

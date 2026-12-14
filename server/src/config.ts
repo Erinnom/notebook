@@ -38,6 +38,8 @@ const EnvSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   UPLOADS_DIR: z.string().min(1).default("/uploads"),
   RESULTS_DIR: z.string().min(1).default("/results"),
+  /** Racine de la SPA buildée servie en statique (image Docker : /app/public). */
+  STATIC_DIR: z.string().default(""),
 });
 
 export type Config = z.infer<typeof EnvSchema>;

@@ -1,0 +1,159 @@
+/**
+ * app.ts — construction de l'application Fastify (API + SPA statique).
+ *
+ * Ordre des plug-ins : cookie → csrf-protection → rate-limit → multipart →
+ * static, puis hook CSRF (double-submit, hors invités `/api/s/*`), puis les
+ * modules de routes, puis le repli SPA. `buildApp` est pur (aucun singleton) :
+ * les tests l'instancient avec leurs propres dépendances.
+ */
+
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import cookie from "@fastify/cookie";
+import csrfProtection from "@fastify/csrf-protection";
+import fastifyMultipart from "@fastify/multipart";
+import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance } from "fastify";
+import type { AppDeps } from "./deps.js";
+import { registerErrorHandlers } from "./lib/errors.js";
+import { assetRoutes } from "./routes/assets.js";
+import { authRoutes } from "./routes/auth.js";
+import { documentRoutes } from "./routes/documents.js";
+import { guestRoutes } from "./routes/guest.js";
+import { healthRoutes } from "./routes/health.js";
+import { renderRoutes } from "./routes/render.js";
+import { shareRoutes } from "./routes/shares.js";
+
+export interface BuildAppOptions {
+  /** Racine de la SPA buildée (null/absente → pas de service statique). */
+  staticDir?: string | null;
+  /** Journaux activés (défaut : false en test, true sinon). */
+  logger?: boolean;
+  /**
+   * Fabrique le `http.Server` sous-jacent (index.ts : serveur partagé avec
+   * l'upgrade WebSocket /collab). Défaut : celui créé par Fastify.
+   */
+  serverFactory?: (
+    handler: (req: IncomingMessage, res: ServerResponse) => void,
+  ) => import("node:http").Server;
+}
+
+/** Méthodes exigeant un jeton CSRF (les GET sont sûrs par nature). */
+const MUTATING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+
+export async function buildApp(
+  deps: AppDeps,
+  opts: BuildAppOptions = {},
+): Promise<FastifyInstance> {
+  const { config } = deps;
+  const isTest = config.NODE_ENV === "test";
+
+  const app = Fastify({
+    // Caddy est en face : IP client réelle pour le rate limiting.
+    trustProxy: true,
+    // Le rendu accepte jusqu'à 2 Mio de markdown ; marge pour l'en-tête.
+    bodyLimit: 3 * 1024 * 1024,
+    logger: opts.logger ?? !isTest,
+    disableRequestLogging: isTest,
+    ...(opts.serverFactory ? { serverFactory: opts.serverFactory } : {}),
+  });
+
+  /* ------------------------------------------------------------ plug-ins */
+
+  await app.register(cookie);
+
+  await app.register(csrfProtection, {
+    cookieKey: "_csrf",
+    // Le jeton est dérivé de ce secret via HMAC ; le cookie doit être lisible
+    // par le client (double-submit), d'où httpOnly:false.
+    cookieOpts: { path: "/", httpOnly: false, sameSite: "lax", secure: true },
+    csrfOpts: { hmacKey: config.CSRF_SECRET },
+  });
+
+  await app.register(rateLimit, {
+    global: true,
+    max: config.RATE_LIMIT_MAX,
+    timeWindow: config.RATE_LIMIT_WINDOW_SEC * 1000,
+    keyGenerator: (request) => request.ip,
+    addHeaders: {
+      "x-ratelimit-limit": true,
+      "x-ratelimit-remaining": true,
+      "x-ratelimit-reset": true,
+    },
+  });
+
+  await app.register(fastifyMultipart, {
+    limits: {
+      fileSize: 5 * 1024 * 1024, // data-model §3 : 5 MiB/image
+      files: 10, // data-model §3 : 10 fichiers/téléversement
+      fields: 20,
+      parts: 32,
+      headerPairs: 2000,
+    },
+  });
+
+  const staticDir = opts.staticDir ?? null;
+  if (staticDir && existsSync(staticDir)) {
+    await app.register(fastifyStatic, {
+      root: staticDir,
+      wildcard: true,
+      index: false, // le repli SPA (notFoundHandler) sert index.html
+      maxAge: "30d",
+    });
+  }
+
+  /* -------------------------------------------------------------- CSRF */
+  // Double-submit : secret aléatoire en cookie `_csrf`, jeton dérivé (HMAC
+  // avec CSRF_SECRET) renvoyé dans l'en-tête `x-csrf-token` de chaque réponse
+  // /api/* — le client le met en cache (convention FRONT web/src/api/client.ts).
+  // Les invités `/api/s/*` sont exclus : le jeton de partage est la preuve.
+  app.addHook("onRequest", async (request, reply) => {
+    if (!request.url.startsWith("/api/")) return;
+    if (request.url.startsWith("/api/s/")) return;
+
+    const token = reply.generateCsrf();
+    reply.header("x-csrf-token", token);
+
+    if (MUTATING_METHODS.has(request.method)) {
+      await app.csrfProtection(request, reply, () => undefined);
+    }
+  });
+
+  /* ------------------------------------------------------------- routes */
+
+  await registerErrorHandlers(app);
+  await healthRoutes(app, deps);
+  await authRoutes(app, deps);
+  await documentRoutes(app, deps);
+  await shareRoutes(app, deps);
+  await assetRoutes(app, deps);
+  await renderRoutes(app, deps);
+  await guestRoutes(app, deps);
+
+  /* ------------------------------------------------------- repli SPA */
+
+  const spaIndex = staticDir ? path.join(staticDir, "index.html") : null;
+  app.setNotFoundHandler(async (request, reply) => {
+    if (
+      request.method === "GET" &&
+      !request.url.startsWith("/api/") &&
+      !request.url.startsWith("/collab") &&
+      spaIndex
+    ) {
+      const html = await readFile(spaIndex).catch(() => null);
+      if (html) {
+        return reply
+          .header("Content-Type", "text/html; charset=utf-8")
+          .header("Cache-Control", "no-cache")
+          .send(html);
+      }
+    }
+    return reply.status(404).send({ error: { code: "not_found", message: "Introuvable" } });
+  });
+
+  await app.ready();
+  return app;
+}
