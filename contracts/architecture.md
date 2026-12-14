@@ -63,7 +63,7 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 - **Fastify 5** : API REST (`/api/*`, voir `contracts/openapi.yaml`), cookies de
   session, CSRF, rate limiting, upload d'images, distribution de la SPA (`@fastify/static`,
   fallback `index.html` pour le routage client).
-- **Hocuspocus 4** (mode attaché, crossws) : sincronisation Yjs temps réel sur `/collab`,
+- **Hocuspocus 4** (mode attaché, crossws) : synchronisation Yjs temps réel sur `/collab`,
   Awareness (curseurs), persistance `yjs_state` via `@hocuspocus/extension-database`
   (fetch/store sur PostgreSQL), `connection.readOnly` natif pour les partages lecture,
   `beforeHandleMessage`/`onTokenSync` pour expiration/révocation à chaud (voir
@@ -75,15 +75,15 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 
 ### 2.2 `worker` (RENDU)
 
-- Worker BullMQ (files `render:pdf` prioritaire haute pour l'aperçu HTML — voir §5).
+- Worker BullMQ (file unique `render` ; priorités : HTML = 1, PDF = 2 — voir §5).
 - Pour chaque tâche : répertoire de travail dédié (`worker-tmp/<jobId>/`), écriture de
   l'entrée, exécution pandoc → (PDF : XeLaTeX ; HTML : sortie directe), écriture du
   résultat dans `render-results/`, nettoyage.
 - Filtres Lua embarqués (`worker/filters/table.lua`, `worker/filters/admonition.lua`),
   `.sty` par défaut embarqué (`worker/style/notebook.sty`), CSS d'aperçu embarqué
   (`worker/style/preview.css`). Les utilisateurs ne téléversent ni `.sty` ni filtres en v1.
-- CLI de développement (`pnpm/npx tsx worker/src/cli.ts <fichier.md>`) : même pipeline
-  qu'en tâche, used par la Phase 1 pour les mesures de temps.
+- CLI de développement (`npx tsx worker/src/cli.ts <fichier.md>`) : même pipeline
+  qu'en tâche, utilisé par la Phase 1 pour les mesures de temps.
 
 ### 2.3 `web` (FRONT)
 
@@ -135,8 +135,8 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 1. Frappe → CodeMirror/Yjs (diffusion immédiate aux pairs).
 2. Debounce 250 ms → `POST /api/documents/{id}/render {format:"html"}` (le markdown
    courant est envoyé par le client ; pas de relecture serveur de l'état Yjs).
-3. Le server enrégistre la tâche sur la file `render:pdf` (priorité haute) ou, selon
-   mesure Phase 1, la traite en direct (décision D7).
+3. Le server enregistre la tâche sur la file `render` (priorité 1) ou, selon la
+   mesure Phase 1, la traite en direct (décision D6).
 4. Le worker exécute `pandoc -t html` + filtres Lua, écrit `render-results/<jobId>.html`.
 5. Le server lit le fichier, l'assainit (`sanitize-html`, allowlist stricte) et le renvoie.
 6. Le front l'injecte dans l'iframe d'aperçu avec le CSS `preview.css`.
@@ -153,16 +153,17 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 
 ### 3.4 Partage invité
 
-1. Le propriétaire crée un lien : `POST /api/documents/{id}/shares {role, expiresIn}` →
+1. Le propriétaire crée un lien : `POST /api/documents/{id}/shares {role, expiresAt}` →
    jeton aléatoire ≥ 128 bits généré côté server, retourné une seule fois, stocké haché
    (SHA-256) en base.
-2. L'invité ouvre `/s/<jeton>` : le front appelle `GET /api/shares/{token}/resolve`
-   (public, rate-limité) → métadonnées du document + rôle + expiration. L'invité choisit
+2. L'invité ouvre `/s/<jeton>` : le front appelle `GET /api/s/{token}` (public,
+   rate-limité) → métadonnées du document + rôle + expiration. L'invité choisit
    un pseudo (stocké en sessionStorage + Awareness).
 3. Le front ouvre `/collab` avec `?token=<jeton>` ; `onAuthenticate` valide et applique
    le rôle (`readOnly` si lecture).
-4. Révocation : `DELETE /api/shares/{id}` → `revoked_at` ; les connexions concernées sont
-   coupées à chaud (`beforeHandleMessage` rejette, voir protocole WS).
+4. Révocation : `DELETE /api/documents/{id}/shares/{shareId}` → `revoked_at` ; les
+   connexions concernées sont coupées à chaud (`beforeHandleMessage` rejette, voir
+   protocole WS).
 
 ## 4. Modèle de données
 
@@ -177,7 +178,7 @@ Détail complet (DDL, index, contraintes) : `contracts/data-model.md`. Résumé 
 
 ## 5. Files de tâches
 
-- Une file BullMQ `render` (priorités : HTML = 1 haute, PDF = 5), consommée par le
+- Une file BullMQ `render` (priorités : HTML = 1, PDF = 2), consommée par le
   worker avec `concurrency` configurable (défaut 2 par conteneur).
 - Payload : `contracts/render-job.md`. Résultats : volumes + valeur de retour BullMQ
   (statut, chemins, temps). Pas de base ni de secrets côté worker.
@@ -199,7 +200,7 @@ Détail complet (DDL, index, contraintes) : `contracts/data-model.md`. Résumé 
 - LaTeX : `-no-shell-escape`, `openin_any=p`, `openout_any=p`, HOME vers le tmp de tâche.
 - Pandoc : `--sandbox` (réutilise les protections fichier de pandoc ≥ 3.10) **et**
   retrait de `raw_tex`/`raw_attribute` de la chaîne de lecture/écriture, neutralisation
-  du HTML brut (filtre Lua `strip_raw_html`).
+  du HTML brut (filtre Lua `safety.lua`, cf. `contracts/render-job.md` §6).
 - Défense en profondeur : filtre LaTeX des commandes dangereuses (`\input`, `\include`,
   `\openin`, `\openout`, `\write`, `\catcode`, `\csname`, `\newcommand` arbitraire…)
   appliqué sur le flux mathématique et les blocs bruts — l'isolation reste la protection
