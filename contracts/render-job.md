@@ -160,8 +160,9 @@ Tous les filtres sont embarqués dans l'image worker (les utilisateurs n'en envo
 | `admonition.lua` | Transforme les `Div` aux classes `info`, `warning`, `danger`, `tip` (syntaxe `::: {.info} … :::`) en boîtes stylées : `<div class="admonition info">` en HTML, environnement `\notebox{info}` en LaTeX. Toute autre classe de Div est conservée neutre. |
 | `safety.lua` | (1) Neutralise le HTML brut : supprime/dégrade les `RawBlock`/`RawInline` de format `html`. (2) Filtre les commandes TeX dangereuses **dans les nœuds `Math` et les blocs bruts** : `\input`, `\include`, `\includeonly`, `\openin`, `\openout`, `\write`, `\catcode`, `\csname`, `\endcsname`, `\newcommand`, `\renewcommand`, `\def`, `\let`, `\expandafter`, `\csname`, `\scantokens`… → remplacées par un commentaire ou supprimées (défense en profondeur ; l'isolation reste la protection principale). (3) Bloque les URLs d'images non `asset:` (remplace par un placeholder). |
 | `assets.lua` | Résout `asset:<id>` → chemin local de l'asset copié (PDF : `\includegraphics` ; HTML : `data:` URI inline). Applique la borne de taille par image. |
+| `codealias.lua` | Normalise les aliases courts de langages (`js`, `py`, `rb`, `sh`, `ts`, `yml`, `jsx`) en noms canoniques : pandoc 3.14 paie ~400 ms constants par processus à la résolution de ces aliases (mesure Phase 1) ; la neutralisation conserve la coloration syntaxique. |
 
-Ordre d'application : `table`, `admonition`, `assets`, puis `safety` en dernier (il
+Ordre d'application : `table`, `admonition`, `assets`, `codealias`, puis `safety` en dernier (il
 nettoie ce qui subsiste). Le contrat impose uniquement que `safety` tourne **après** les
 autres.
 
