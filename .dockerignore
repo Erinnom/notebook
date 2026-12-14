@@ -1,0 +1,25 @@
+# Contexte de build = racine du dépôt (infra/worker.Dockerfile, infra/server.Dockerfile).
+# On exclut tout ce qui n'est pas nécessaire aux builds d'images :
+# dépendances installées dans les stages, caches locaux, données, git.
+.git
+node_modules
+**/node_modules
+**/dist
+**/.tmp
+**/coverage
+**/*.tsbuildinfo
+
+# Secrets / configuration locale (compose lit .env hors contexte de build).
+.env
+.env.*
+!.env.example
+
+# Données locales (montages Docker).
+uploads/
+render-results/
+data/
+pgdata/
+redisdata/
+backups/
+
+*.log
