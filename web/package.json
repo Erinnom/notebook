@@ -1,0 +1,13 @@
+{
+  "name": "@notebook/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Front — éditeur Markdown collaboratif, aperçus, écrans compte/partage (FRONT). OSSATURE Phase 0 : dépendances et code en Phase 2, d'après contracts/.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "notebook",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Notebook Markdown collaboratif auto-hébergeable (monorepo npm workspaces)",
+  "type": "module",
+  "license": "MIT",
+  "workspaces": [
+    "web",
+    "server",
+    "worker"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

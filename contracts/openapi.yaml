@@ -1,0 +1,663 @@
+openapi: 3.1.0
+info:
+  title: Notebook Markdown collaboratif — API
+  version: 0.1.0
+  description: |
+    Contrat de l'API REST (Phase 0). Deux modes d'authentification :
+    - **Utilisateur** : cookie de session `HttpOnly` (`nb_session`) + CSRF
+      (double-submit via `@fastify/csrf-protection`).
+    - **Invité** : capability `token` de partage dans le chemin (`/api/s/{token}/...`),
+      aucune cookie requise, aucun CSRF (le jeton est la preuve).
+
+    Toutes les réponses d'erreur utilisent le schéma `Error`. Les identifiants sont
+    des UUID. Les dates sont ISO 8601 (UTC).
+servers:
+  - url: /
+tags:
+  - name: auth
+  - name: documents
+  - name: assets
+  - name: shares
+  - name: render
+  - name: guest
+  - name: system
+
+paths:
+  # ---------------------------------------------------------------- system
+  /api/health:
+    get:
+      tags: [system]
+      operationId: health
+      summary: Sonde de vie (publique)
+      responses:
+        "200":
+          description: Service sain
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  db: { type: string, example: ok }
+                  redis: { type: string, example: ok }
+
+  # ---------------------------------------------------------------- auth
+  /api/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Créer un compte
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, pseudo]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, minLength: 10, maxLength: 128 }
+                pseudo: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "201":
+          description: Compte créé, session ouverte
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: Email déjà utilisé
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Connexion
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Connecté
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Déconnexion (révoque la session courante)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "204": { description: Déconnecté }
+
+  /api/auth/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: Utilisateur courant
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Utilisateur authentifié
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- documents
+  /api/documents:
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: Lister mes documents (corbeille exclue)
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 200 }
+          description: Recherche dans le titre et `content_md`
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Liste paginée
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DocumentMeta" }
+                  nextCursor: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [documents]
+      operationId: createDocument
+      summary: Créer un document
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                markdown: { type: string, maxLength: 2097152, default: "" }
+      responses:
+        "201":
+          description: Document créé
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/documents/{id}:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: Détail d'un document (métadonnées ; le contenu vient de Yjs/WS)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Document
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [documents]
+      operationId: updateDocument
+      summary: Renommer (titre)
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: Document mis à jour
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [documents]
+      operationId: deleteDocument
+      summary: Mettre à la corbeille
+      security: [{ sessionCookie: [] }]
+      responses:
+        "204": { description: Supprimé (corbeille) }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- assets
+  /api/documents/{id}/assets:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+    post:
+      tags: [assets]
+      operationId: uploadAsset
+      summary: Téléverser une image (multipart, borné)
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: "PNG/JPEG/GIF/WebP ≤ 5 MiB ; type vérifié par magic bytes"
+      responses:
+        "201":
+          description: Asset enregistré
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415":
+          description: Type non supporté
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/assets/{assetId}:
+    parameters:
+      - name: assetId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [assets]
+      operationId: getAsset
+      summary: Servir une image (owner ou partage valide)
+      security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
+      responses:
+        "200":
+          description: Image
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/gif: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- shares
+  /api/documents/{id}/shares:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+    get:
+      tags: [shares]
+      operationId: listShares
+      summary: Lister les liens de partage d'un document
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Liste
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Share" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [shares]
+      operationId: createShare
+      summary: Créer un lien de partage (jeton retourné une seule fois)
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [read, write] }
+                expiresAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                  description: Absent/null = pas d'expiration
+      responses:
+        "201":
+          description: Lien créé — `url` contient le jeton en clair (unique)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Share"
+                  - type: object
+                    properties:
+                      token: { type: string, description: Jeton en clair, affiché une fois }
+                      url: { type: string, example: "https://notebook.example/s/AbC...43car" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/documents/{id}/shares/{shareId}:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+      - name: shareId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [shares]
+      operationId: revokeShare
+      summary: Révoquer un lien (coupure immédiate des connexions WS)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "204": { description: Révoqué }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- render (user)
+  /api/documents/{id}/render:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+    post:
+      tags: [render]
+      operationId: renderDocument
+      summary: Lancer un rendu (aperçu HTML rapide ou PDF fidèle)
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenderRequest" }
+      responses:
+        "202":
+          description: Tâche acceptée (ou réutilisée si même `sourceHash`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/documents/{id}/renders/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [render]
+      operationId: renderStatus
+      summary: Statut d'une tâche de rendu
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Statut
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderStatus" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/documents/{id}/export.pdf:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+    get:
+      tags: [render]
+      operationId: exportPdf
+      summary: Télécharger le dernier PDF compilé (ou le compile alors)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: PDF
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Compilation déjà en cours — réessayer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # ---------------------------------------------------------------- guest (share token)
+  /api/s/{token}:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    get:
+      tags: [guest]
+      operationId: resolveShare
+      summary: Résoudre un lien de partage (public, rate-limité)
+      security: []
+      responses:
+        "200":
+          description: Partage valide
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documentId, title, role]
+                properties:
+                  documentId: { type: string, format: uuid }
+                  title: { type: string }
+                  role: { type: string, enum: [read, write] }
+                  expiresAt: { type: string, format: date-time, nullable: true }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410":
+          description: Lien expiré ou révoqué
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/s/{token}/render:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+    post:
+      tags: [guest]
+      operationId: guestRender
+      summary: Rendu pour un invité (même contrat que le rendu utilisateur)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenderRequest" }
+      responses:
+        "202":
+          description: Tâche acceptée
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /api/s/{token}/renders/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [guest]
+      operationId: guestRenderStatus
+      summary: Statut d'une tâche de rendu (invité)
+      security: []
+      responses:
+        "200":
+          description: Statut
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderStatus" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+
+components:
+  parameters:
+    DocId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ShareToken:
+      name: token
+      in: path
+      required: true
+      schema: { type: string, minLength: 43, maxLength: 43 }
+      description: Jeton base64url (43 caractères) issu d'un lien de partage
+
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: nb_session
+      description: Jeton de session opaque, HttpOnly/Secure/SameSite=Lax
+    shareTokenHeader:
+      type: apiKey
+      in: header
+      name: X-Share-Token
+      description: Jeton de partage (capability) pour les invités
+
+  responses:
+    BadRequest:
+      description: Requête invalide
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Non authentifié
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Droits insuffisants
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Introuvable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: Lien expiré ou révoqué
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PayloadTooLarge:
+      description: Charge utile trop volumineuse
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Débit dépassé
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: forbidden }
+            message: { type: string }
+            details: {}
+
+    User:
+      type: object
+      required: [id, email, pseudo]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        pseudo: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    DocumentMeta:
+      type: object
+      required: [id, title, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        updatedAt: { type: string, format: date-time }
+        ownerPseudo: { type: string }
+
+    Document:
+      allOf:
+        - $ref: "#/components/schemas/DocumentMeta"
+        - type: object
+          properties:
+            ownerId: { type: string, format: uuid }
+            shareCount: { type: integer }
+            latestPdfJobId: { type: string, format: uuid, nullable: true }
+
+    Asset:
+      type: object
+      required: [id, filename, mime, byteSize]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        mime: { type: string }
+        byteSize: { type: integer }
+        url: { type: string, example: "/api/assets/<id>" }
+        markdownRef: { type: string, example: "![alt](asset:<id>)" }
+
+    Share:
+      type: object
+      required: [id, documentId, role, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        documentId: { type: string, format: uuid }
+        role: { type: string, enum: [read, write] }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+
+    RenderRequest:
+      type: object
+      required: [format, markdown]
+      properties:
+        format: { type: string, enum: [html, pdf] }
+        markdown:
+          type: string
+          maxLength: 2097152
+          description: Source markdown courante (telle que détenue par le client/Yjs)
+        pseudo:
+          type: string
+          maxLength: 64
+          description: Pseudo invité (tracé dans les métriques de rendu, optionnel)
+
+    RenderAccepted:
+      type: object
+      required: [jobId, status, reused]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running] }
+        reused:
+          type: boolean
+          description: true si une tâche identique (même sourceHash) était déjà en file
+
+    RenderStatus:
+      type: object
+      required: [jobId, status]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, done, failed, cancelled] }
+        resultUrl:
+          type: string
+          nullable: true
+          description: "/api/documents/{id}/renders/{jobId}/result quand done"
+        error: { type: string, nullable: true }
+        timingsMs:
+          type: object
+          nullable: true
+          properties:
+            pandoc: { type: integer }
+            latex: { type: integer }
+            total: { type: integer }
+        pageCount: { type: integer, nullable: true }

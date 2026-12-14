@@ -1,0 +1,175 @@
+# ===========================================================================
+# Notebook — topologie Docker Compose (OSSATURE Phase 0)
+#
+# Ce fichier documente la topologie cible. Il sera finalisé par INFRA en
+# Phase 2 (digests d'images épinglés, secrets, options de durcissement,
+# sauvegardes). La commande visée :  docker compose up --build
+#
+# Réseaux :
+#   frontend : caddy <-> server            (proxy HTTP/WS)
+#   backend  : server <-> db, server <-> redis
+#   render   : worker <-> redis            (interne, SANS sortie Internet)
+#
+# Volumes :
+#   db-data, redis-data                    (persistance)
+#   uploads        server:rw  worker:ro    (images téléversées)
+#   render-results worker:rw  server:ro    (PDF/HTML produits)
+#   worker-tmp     tmpfs, par tâche        (espace de travail du worker)
+# ===========================================================================
+
+name: notebook
+
+services:
+  # ----------------------------------------------------------------- Caddy
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
+      TLS_MODE: ${TLS_MODE:-internal}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    depends_on:
+      - server
+    networks:
+      - frontend
+
+  # ---------------------------------------------------------------- Server
+  # Fastify (API + SPA statique) ET Hocuspocus (WS /collab) — même process.
+  server:
+    build:
+      context: .
+      dockerfile: infra/server.Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      DATABASE_URL: postgres://${POSTGRES_USER:-notebook}:${POSTGRES_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-notebook}
+      REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
+      CSRF_SECRET: ${CSRF_SECRET:-change-me-csrf-secret-32-bytes-min}
+      SESSION_TTL_SEC: ${SESSION_TTL_SEC:-2592000}
+      ARGON2_MEMORY_COST: ${ARGON2_MEMORY_COST:-65536}
+      ARGON2_TIME_COST: ${ARGON2_TIME_COST:-3}
+      ARGON2_PARALLELISM: ${ARGON2_PARALLELISM:-4}
+      RENDER_TIMEOUT_MS: ${RENDER_TIMEOUT_MS:-120000}
+      RENDER_MAX_INPUT_BYTES: ${RENDER_MAX_INPUT_BYTES:-2097152}
+      RENDER_MAX_OUTPUT_BYTES: ${RENDER_MAX_OUTPUT_BYTES:-67108864}
+      RENDER_MAX_PAGES: ${RENDER_MAX_PAGES:-400}
+      RATE_LIMIT_WINDOW_SEC: ${RATE_LIMIT_WINDOW_SEC:-60}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+      UPLOADS_DIR: /uploads
+      RESULTS_DIR: /results
+    volumes:
+      - uploads:/uploads
+      - render-results:/results:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+
+  # ---------------------------------------------------------------- Worker
+  # Rendu pandoc + filtres Lua + XeLaTeX. Isolé : non-root, FS ro, sans réseau
+  # sortant, ni base ni secrets. Durcissement détaillé ci-dessous (INFRA affine).
+  worker:
+    build:
+      context: .
+      dockerfile: infra/worker.Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /workspace:size=512m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379
+      UPLOADS_DIR: /uploads
+      RESULTS_DIR: /results
+      TMP_DIR: /workspace
+      STYLE_DIR: /style
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      RENDER_TIMEOUT_MS: ${RENDER_TIMEOUT_MS:-120000}
+      RENDER_MAX_INPUT_BYTES: ${RENDER_MAX_INPUT_BYTES:-2097152}
+      RENDER_MAX_OUTPUT_BYTES: ${RENDER_MAX_OUTPUT_BYTES:-67108864}
+      RENDER_MAX_PAGES: ${RENDER_MAX_PAGES:-400}
+    volumes:
+      - uploads:/uploads:ro
+      - render-results:/results
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+          pids: 256
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - render
+
+  # ---------------------------------------------------------------- Postgres
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-notebook}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
+      POSTGRES_DB: ${POSTGRES_DB:-notebook}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-notebook} -d ${POSTGRES_DB:-notebook}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - backend
+
+  # ---------------------------------------------------------------- Redis
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      ${REDIS_PASSWORD:+--requirepass ${REDIS_PASSWORD}}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ${REDIS_PASSWORD:+-a ${REDIS_PASSWORD}} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - backend
+      - render
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+  render:
+    driver: bridge
+    internal: true          # le worker n'a aucune sortie Internet
+
+volumes:
+  db-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
+  uploads:
+  render-results:

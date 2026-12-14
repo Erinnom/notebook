@@ -1,0 +1,13 @@
+{
+  "name": "@notebook/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Back — API Fastify, comptes, documents, partages, Hocuspocus (BACKEND). OSSATURE Phase 0 : dépendances et code en Phase 2, d'après contracts/.",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -b",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  }
+}

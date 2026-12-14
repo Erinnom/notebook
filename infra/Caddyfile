@@ -1,0 +1,53 @@
+# ===========================================================================
+# Caddyfile — OSSATURE (Phase 0). INFRA finalise en Phase 2.
+#
+# Le process `server` sert LA SPA (statique) ET l'API : Caddy ne fait donc que
+# termination TLS, en-têtes de sécurité et reverse proxy vers server:3000.
+#
+# Dev  : `tls internal` (auto-signé) suffit, aucun domaine requis.
+# Prod : remplacer `tls internal` par le mode ACME (domaine public + port 80
+#        joignable) — voir commentaire en bas.
+# ===========================================================================
+
+{
+	# admin local (métriques/config) — pas exposé
+	admin off
+}
+
+(secure_headers) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# CSP de la SPA. L'aperçu HTML (iframe sandboxée) porte SA PROPRE CSP
+		# (posée par le server sur la réponse de rendu) — ne pas la mélanger ici.
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		-Server
+	}
+}
+
+# Adresse du site. En dev : localhost. En prod : votre domaine (PUBLIC_URL).
+{$SITE_ADDRESS:localhost} {
+	tls internal
+
+	import secure_headers
+
+	# WebSocket /collab et /api/* : tout est proxifié vers le server (même process).
+	reverse_proxy server:3000 {
+		# Conserver l'IP client pour les rate limits / logs
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+# --- Production (ACME) -------------------------------------------------------
+# Remplacer le bloc `tls internal` par :
+#
+#   votre-domaine.example.org {
+#       tls {
+#           # Let's Encrypt ; l'email peut venir d'une variable d'env
+#       }
+#       import secure_headers
+#       reverse_proxy server:3000
+#   }

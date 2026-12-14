@@ -1,0 +1,41 @@
+# Dépendances
+node_modules/
+.pnp
+.pnp.*
+
+# Builds
+dist/
+build/
+*.tsbuildinfo
+
+# Environnement / secrets (jamais commités)
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Données locales (montages Docker / exécution locale)
+uploads/
+render-results/
+worker-tmp/
+data/
+pgdata/
+redisdata/
+
+# Test / couverture
+coverage/
+.nyc_output/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Docker
+*.override.yml
+docker-compose.override.yml

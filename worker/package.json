@@ -1,0 +1,13 @@
+{
+  "name": "@notebook/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Rendu — pipeline pandoc/Lua/XeLaTeX + worker BullMQ (RENDU). OSSATURE Phase 0 : dépendances et code en Phase 1, d'après contracts/render-job.md.",
+  "scripts": {
+    "cli": "tsx src/cli.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -b",
+    "test": "vitest run"
+  }
+}

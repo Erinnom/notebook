@@ -1,0 +1,181 @@
+# Décisions d'architecture (ADR) et épinglage des versions
+
+Statut : **Phase 0 — en attente de validation.**
+Complète le résumé condensé de `contracts/architecture.md` §7. Chaque décision est
+numérotée (Dn) et référencée par les briefs de sous-agents.
+
+## 0. Politique d'épinglage
+
+- **Paquets npm** : version exacte épinglée (pas de `^`) dans chaque `package.json`,
+  verrouillés par `package-lock.json`. Règle : prendre la dernière version **stable**
+  vérifiée sur le registry npm le 2026-12-14, **sauf contrainte interoperabilité**
+  notée ci-dessous (TypeScript).
+- **Images Docker** : tag épinglé au patch près (`x.y.z`), à figer par **digest**
+  (`@sha256:…`) à la première construction CI (tâche INFRA). Les tags ci-dessous sont
+  les cibles ; le digest exact est ajouté par INFRA.
+- **Binaires outillés** (pandoc) : version + suma de contrôle SHA-256 épinglées.
+
+## 1. Runtime (images Docker)
+
+| Composant | Version épinglée | Image / note |
+|-----------|------------------|--------------|
+| Node.js | **26** (LTS « Lithium », supporté jusqu'au 2029-04-30) | `node:26-bookworm-slim` |
+| PostgreSQL | **18** | `postgres:18-alpine` |
+| Redis | **8** (AGPLv3) | `redis:8-alpine` — voir D8 (Valkey = drop-in) |
+| Caddy | **2.11.9** | `caddy:2.11.9-alpine` |
+| TeX Live | **2026** (relu 2026-03-01) | image `texlive/texlive` (tag `full`/`latest-full`, TL 2026) — digest à figer ; INFRA peut amincir |
+| Pandoc | **3.14** (2026-11-10) | binaire GitHub releases, SHA-256 épinglé, installé dans l'image worker |
+| Polices | `fonts-dejavu`, `fonts-noto` (+ maths) | installées dans l'image worker pour XeLaTeX/`fontspec` |
+
+> Node 26 est le choix : LTS courant, aligné sur la machine hôte (v26.13.1), support
+> long. Node 24 reste en maintenance LTS si ever besoin de recul.
+
+## 2. Paquets npm épinglés
+
+### Front (`web/`)
+
+| Paquet | Version |
+|--------|---------|
+| react / react-dom | 19.3.1 |
+| vite | 8.4.3 |
+| @vitejs/plugin-react | 6.3.1 |
+| codemirror | 6.0.2 |
+| @codemirror/state | 6.7.6 |
+| @codemirror/view | 6.44.3 |
+| @codemirror/lang-markdown | 6.5.3 |
+| @codemirror/commands | 6.11.2 |
+| @codemirror/autocomplete | 6.20.4 |
+| @codemirror/language | 6.13.1 |
+| @codemirror/lint | 6.9.8 |
+| @codemirror/search | 6.7.3 |
+| yjs | 13.6.33 |
+| y-protocols | 1.0.7 |
+| lib0 | 0.2.121 |
+| y-codemirror.next | 0.3.6 |
+| @hocuspocus/provider | 4.10.0 |
+| pdfjs-dist | 6.5.438 |
+
+### Server (`server/`)
+
+| Paquet | Version |
+|--------|---------|
+| fastify | 5.12.9 |
+| @fastify/cookie | 11.1.5 |
+| @fastify/csrf-protection | 8.0.2 |
+| @fastify/rate-limit | 11.3.0 |
+| @fastify/multipart | 10.1.10 |
+| @fastify/static | 11.0.0 |
+| @fastify/cors | 11.4.3 (optionnel ; same-origin via Caddy) |
+| @hocuspocus/server | 4.10.0 |
+| @hocuspocus/common | 4.10.0 |
+| @hocuspocus/extension-database | 4.10.0 |
+| @hocuspocus/extension-logger | 4.10.0 |
+| crossws | 0.4.17 |
+| bullmq | 6.7.14 |
+| ioredis | 6.1.1 (satisfait le peer BullMQ `>=5.0.0`) |
+| pg | 8.23.1 |
+| @node-rs/argon2 | 2.2.2 |
+| sanitize-html | 2.18.2 |
+| zod | 4.6.7 |
+| pino | 10.4.0 |
+
+### Worker (`worker/`)
+
+| Paquet | Version |
+|--------|---------|
+| bullmq | 6.7.14 |
+| ioredis | 6.1.1 |
+| (pandoc + TeX Live : binaires, voir §1) | — |
+
+### Outillage transverse (racine + chaque workspace)
+
+| Paquet | Version | Note |
+|--------|---------|------|
+| typescript | **5.9.3** | **PAS 7.0.2** — voir D9 (peer `typescript-eslint` `<6.1.0`) |
+| typescript-eslint | 8.75.0 | peer `typescript >=4.8.4 <6.1.0`, `eslint ^8.57‖^9‖^10` |
+| eslint | 10.17.0 | flat config (`eslint.config.js`) |
+| vitest | 5.1.2 | peer `vite ^6.4‖^7‖^8`, node `^22.12‖^24‖>=26` |
+| @testing-library/react | 16.3.3 | |
+| jsdom | 31.3.0 | |
+| prettier | 3.10.3 | |
+| tsx | 4.23.16 | runner TS (dev + CLI worker Phase 1) |
+| @types/node | 26.6.12 | |
+| @types/pg | 8.23.1 | |
+| dotenv | 18.0.10 | optionnel (scripts locaux hors compose) |
+
+## 3. ADR détaillés
+
+### D1 — Monorepo npm workspaces, dépôt unique
+Cinq sous-agents (RENDU, BACKEND, FRONT, INFRA, SECURITE) travaillent sur des
+contrats communs dans des dossiers voisins ; un dépôt unique permet des commits
+atomiques inter-dossiers et une version d'ensemble. npm workspaces (pas pnpm) :
+npm est présent dans toutes les images `node:*` et évite un outil de plus sur la
+machine hôte (où npm est absent mais useless pour les builds conteneurisés).
+
+### D2 — Hocuspocus 4 attaché à Fastify via crossws (process unique `server`)
+Hocuspocus v4 expose `new Hocuspocus({...})` + `handleConnection()` et documente
+l'attachement à un serveur HTTP existant par l'adapter `crossws/adapters/node` monté
+sur l'événement `upgrade`. Bénéfices : authentification unifiée (cookie de session
+partagé API/WS), un seul process applicatif, un seul artefact à builder. Le worker
+reste séparé pour l'isolation LaTeX, pas pour la collaboration.
+**Point de vérification (brief BACKEND)** : confirmer que `onAuthenticate` se déclenche
+bien en mode attaché (il est piloté par le message d'auth du provider, donc oui) ;
+repli documenté : pré-authentification dans le hook `open` de crossws.
+
+### D3 — `yjs_state BYTEA` comme source de vérité ; `content_md` dérivé
+La doc Hocuspocus impose de stocker le Y.Doc en **binaire** (pas en JSON) pour
+préserver l'historique CRDT. `yjs_state` = snapshot `Y.encodeStateAsUpdateV2`.
+`content_md` = snapshot texte régénéré depuis le binaire (export `.md`, recherche),
+jamais écrit par le client. En cas de divergence, `yjs_state` gagne.
+
+### D4 — Sessions opaques hachées en base (pas de JWT)
+Jeton cookie 256 bits, stocké haché (SHA-256). Révocation immédiate (suppression de
+ligne), expiration glissante, CSRF par double-submit (`@fastify/csrf-protection`).
+Pas de refresh token, pas de statelessness à gérer.
+
+### D5 — Jetons de partage stockés hachés
+Jeton URL ≥ 128 bits (32 octets, base64url 43 car.) généré côté server, retourné une
+fois, stocké haché. Fuite de la base ≠ fuite des liens. Résolution par
+`SHA-256(jeton)` → index unique.
+
+### D6 — Rendu 100 % worker (HTML inclus), repli en process si la mesure l'exige
+Tous les rendus passent par le worker isolé (mêmes filtres Lua pour HTML et PDF,
+isolation uniforme). **Mais** la cible « aperçu < 300 ms » pourrait être mangée par
+l'aller-retour file+volume. La Phase 1 mesure d'abord ; si le HTML dépasse la cible,
+le server peut exécuter pandoc-HTML **en direct** (le contrat `render-job.md` ne bouge
+pas — le payload est identique, seul le transport change). Le HTML n'exige ni TeX Live
+ni isolation LaTeX forte, le repli est sûr.
+
+### D7 — Polling du statut de compilation (pas de push WS) en v1
+Le front police `GET /renders/{jobId}` (~1 s) après la compilation. Plus simple,
+découplé. Amélioration triviale ultérieure : message stateless Hocuspocus
+`render:done` (le contrat WS le prévoit sans rupture).
+
+### D8 — Redis 8 (AGPLv3), Valkey en alternative
+La stack imposée dit « Redis ». Redis 8 est de nouveau open source (AGPLv3). Valkey
+(BSD, fork Linux Foundation) est un drop-in compatible BullMQ si l'AGPL dérangeait —
+non le cas pour un self-hosting. On reste sur `redis:8-alpine`.
+
+### D9 — TypeScript 5.9.3 (pas 7.0.2)
+`typescript-eslint` 8.75.0 (dernier) déclare le peer `typescript >=4.8.4 <6.1.0` :
+**TS 7.0.2 casse le lint type-aware**. TS 7 (compilateur natif Go) est la `latest`,
+mais l'écosystème outillage n'est pas aligné. On épinglé 5.9.3 (dernier 5.x), supporté
+par toute la chaîne. Upgrade vers TS 7 dès que `typescript-eslint` le permet.
+
+### D10 — `npm` (workspaces) plutôt que pnpm/turbo
+Un seul gestionnaire, présent partout (images node). Workspaces npm suffisent pour un
+monorepo de 4 packages applicatifs. Pas de turbo/nx en v1 (coût de setup disproportionné).
+
+### D11 — Aperçu HTML autonome (images inlinées en `data:`)
+L'iframe d'aperçu est sandboxée avec CSP stricte ; pas de requête réseau depuis elle.
+Les images sont inlinées en `data:` URI par le worker (borne de taille globale par
+rendu, au-delà → placeholders). Le PDF intègre naturally les images via LaTeX.
+
+### D12 — Sécurité LaTeX en couches
+1. Isolation conteneur (protection principale) : non-root, FS ro, tmpfs, sans réseau,
+   limites CPU/mém/PID/durée.
+2. `xelatex -no-shell-escape` + `openin_any=p` + `openout_any=p` (texmf.cnf worker).
+3. Pandoc `--sandbox` + `-raw_tex-raw_attribute` + neutralisation du HTML brut.
+4. Filtre Lua `safety.lua` sur les commandes TeX dangereuses dans les nœuds `Math`
+   et blocs bruts (défense en profondeur).
+Chaque couche est testée offensivement par SECURITE (phase 4).

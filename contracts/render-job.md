@@ -1,0 +1,207 @@
+# Format des tâches de rendu — contrat BACKEND ↔ RENDU
+
+Statut : **Phase 0 — contrat, en attente de validation.**
+
+Ce contrat est la frontière entre le **producteur** (server, qui enrolle) et le
+**consommateur** (worker, qui exécute). Il est volontairement *transport-agnostique* :
+le même payload sert à une tâche BullMQ aujourd'hui, ou à un appel pandoc en direct
+dans le process server (repli de la décision D6) sans changer rien d'autre.
+
+## 1. Flux
+
+```
+client ──markdown──▶ server ──enqueue RenderJob──▶ Redis (file "render")
+                                                        │
+                                                 worker (isolé)
+                                                        │ lit uploads/ (ro)
+                                                        │ pandoc + filtres Lua + xelatex
+                                                        │ écrit render-results/<jobId>
+                                                        ▼
+client ◀──statut/résultat── server ◀──returnvalue BullMQ──┘
+        (server persiste render_jobs via événements completed/failed)
+```
+
+Le worker **n'écrit jamais en base** et **ne connaît aucun secret** : il reçoit tout
+dans le payload, lit les assets sur un montage lecture seule, écrit le résultat sur un
+montage unique, et renvoie ses métriques dans la valeur de retour de la tâche.
+
+## 2. Payload de la tâche (`RenderJob`)
+
+JSON (sérialisé par BullMQ). Champs marqués ◈ sont obligatoires.
+
+```jsonc
+{
+  "jobId": "9f2c…",                 // ◈ uuid, == render_jobs.id (corrélation)
+  "documentId": "b1a4…",            // ◈ uuid
+  "format": "pdf",                  // ◈ "pdf" | "html"
+  "priority": 2,                    //    1 = aperçu HTML (haute), 2 = PDF fidèle
+  "markdown": "# Titre\n…",        // ◈ source courante (≤ 2 MiB), telle que fournie par le client
+  "sourceHash": "sha256…",          // ◈ hex, SHA-256 de `markdown` (anti-double-rendu, idempotence)
+  "assets": [                       //    manifeste des images référencées (peut être vide)
+    { "id": "c3d…", "relPath": "b1a4…/c3d….png", "mime": "image/png", "byteSize": 20480 }
+  ],
+  "requestedBy": { "kind": "user", "id": "…" } | { "kind": "guest", "shareId": "…" } | null,
+  "limits": {                       //    borne l'exécution (voir §5)
+    "timeoutMs": 120000,
+    "maxInputBytes": 2097152,
+    "maxPages": 400,
+    "maxOutputBytes": 67108864
+  },
+  "createdAt": "2026-12-14T12:00:00Z"
+}
+```
+
+Règles :
+- `assets[].relPath` est relatif à la racine `UPLOADS_DIR` ; le worker y accède en
+  **lecture seule**. Toute référence `asset:<id>` du markdown dont l'`id` est absent du
+  manifeste est remplacée par un signalement « image manquante » (jamais une URL libre).
+- `priority` : BullMQ traite les priorités basses d'abord → HTML (1) passe devant PDF (2).
+
+## 3. Valeur de retour (`RenderResult`)
+
+Retournée par le worker comme `returnvalue` de la tâche BullMQ ; le server la persiste
+dans `render_jobs` (via les événements `completed`/`failed` de la file).
+
+```jsonc
+{
+  "jobId": "9f2c…",                 // ◈
+  "status": "done",                 // ◈ "done" | "failed"
+  "resultPath": "9f2c….pdf",        //    nom du fichier dans RESULTS_DIR (null si failed)
+  "outputBytes": 133120,            //    taille du résultat
+  "pageCount": 10,                  //    PDF uniquement (null sinon)
+  "timingsMs": {                    // ◈ mesures (voir §7)
+    "prepare": 4,                   //    mise en place du répertoire + copie des assets
+    "pandoc": 180,                  //    pandoc (→ latex ou → html)
+    "latex": 3100,                  //    xelatex (PDF uniquement, 0 sinon)
+    "total": 3290
+  },
+  "error": null,                    //    message court (≤ 500 o) si failed, tronqué/sanitisé
+  "errorKind": null                 //    "timeout" | "pandoc" | "latex" | "limits" | "internal"
+}
+```
+
+- `resultPath` est un **nom de fichier nu** (pas de chemin absolu, pas de `..`) : le
+  server le joint à `RESULTS_DIR` lui-même. Le worker ne renvoie jamais de chemin
+  absolu (évite toute fuite de structure de répertoires).
+- En cas d'échec, `status:"failed"`, `resultPath:null`, `error` + `errorKind` renseignés.
+
+## 4. Pipeline d'exécution (worker)
+
+Étapes, dans l'ordre, pour un `RenderJob` :
+
+1. **Préparation** : créer `TMP_DIR/<jobId>/` (unique par tâche) ; y écrire
+   `input.md` (le `markdown`) ; copier/locker chaque `asset` depuis `UPLOADS_DIR/<relPath>`
+   vers `TMP_DIR/<jobId>/assets/` ; vérifier `byteSize` et l'empreinte (optionnel).
+2. **Réécriture des références** : remplacer `asset:<id>` par le chemin relatif de
+   l'asset copié (ou le laisser au filtre Lua — voir §6). Les URLs `http(s):`, `data:`
+   et chemins absolus présents dans le markdown sont **neutralisés** (filtre sécurité).
+3. **Pandoc** : exécuter pandoc avec les drapeaux du §5 et les filtres du §6.
+   - `format:"html"` → sortie `render-results/<jobId>.html` (HTML autonome, images
+     inlinées en `data:` URI, CSS d'aperçu inclus).
+   - `format:"pdf"` → produit un fichier `.tex` intermédiaire, puis XeLaTeX.
+4. **XeLaTeX** (PDF uniquement) : compiler le `.tex` produit par pandoc avec
+   `--pdf-engine=xelatex`, en mode restreint (§5). Relance jusqu'à stabilisation des
+   références (max 3 passes, sinon échec `latex`).
+5. **Post-traitement** : valider la sortie (signature `%PDF` pour un PDF ; taille ≤
+   `maxOutputBytes` ; `pageCount` lu via un utilitaire léger, ex. `\pdfinfo`/`pdfinfo`
+   ou comptage `/Type /Page`). Déplacer vers `RESULTS_DIR/<jobId>.<ext>`.
+6. **Nettoyage** : supprimer `TMP_DIR/<jobId>/` (toujours, même en cas d'erreur).
+7. **Retour** : renvoyer le `RenderResult` (§3).
+
+## 5. Drapeaux de sécurité (non négociables)
+
+### Pandoc
+
+```
+pandoc --sandbox \
+  --from=markdown-raw_tex-raw_attribute \
+  --lua-filter=<filters>/table.lua \
+  --lua-filter=<filters>/admonition.lua \
+  --lua-filter=<filters>/safety.lua \
+  --lua-filter=<filters>/assets.lua \
+  -H <style>/header-notebook.tex \        # injecte \usepackage{notebook} (PDF)
+  --pdf-engine=xelatex \
+  --pdf-engine-opt=-no-shell-escape \
+  --resource-path=<jobDir>:<styleDir> \
+  -o <output>
+```
+
+- `--sandbox` : borne l'accès fichier/réseau de pandoc (défense en profondeur, cf.
+  CVE-2025-51591). Ne remplace pas l'isolation du conteneur.
+- `-raw_tex-raw_attribute` : retire le TeX brut et les attributs bruts de la chaîne de
+  lecture. Les formules (`$…$`, `$$…$$`, `\(…)`, `\[…]`) restent des nœuds `Math`
+  (extensions `tex_math_*`, préservées).
+- `--pdf-engine-opt=-no-shell-escape` : interdit `\write18` (commands shell depuis LaTeX).
+- `--resource-path` : pandoc ne résout les `\includegraphics`/`\usepackage` que dans le
+  répertoire de tâche et le dossier de style.
+
+### XeLaTeX (via texmf.cnf du worker + options)
+
+- `openin_any = p` et `openout_any = p` (dans le `texmf.cnf` embarqué) : TeX ne lit/
+  n'écrit que dans l'arborescence du programme (répertoire de tâche). Couvre la
+  lecture de fichiers via `\input`/`\openin` même si le filtre Lua était contourné.
+- `-no-shell-escape` (déjà via pandoc) + `HOME` et `TMPDIR` pointés vers `TMP_DIR/<jobId>`.
+- `TEXINPUTS` inclut `<styleDir>` et le répertoire de tâche (trouver `notebook.sty`).
+- Interaction nulle : `-interaction-mode=nonstopmode` (jamais d'attente clavier).
+
+### Isolation conteneur (rappel INFRA, voir architecture §6)
+
+Non-root, `read_only`, tmpfs par tâche, `cap_drop:[ALL]`, `no-new-privileges`, réseau
+interne sans sortie, `cpus:2`, `mem_limit:2g`, `pids_limit:256`, deadline de tâche =
+`limits.timeoutMs` (hard-kill au-delà).
+
+## 6. Filtres Lua (responsabilités — implémentation = RENDU)
+
+Tous les filtres sont embarqués dans l'image worker (les utilisateurs n'en envoient pas).
+
+| Fichier | Rôle |
+|---------|------|
+| `table.lua` | Restructure les `Table` : largeurs de colonnes bornées, en-têtes stylés, caption ; rend les tableaux lisibles en HTML **et** en LaTeX de façon cohérente. |
+| `admonition.lua` | Transforme les `Div` aux classes `info`, `warning`, `danger`, `tip` (syntaxe `::: {.info} … :::`) en boîtes stylées : `<div class="admonition info">` en HTML, environnement `\notebox{info}` en LaTeX. Toute autre classe de Div est conservée neutre. |
+| `safety.lua` | (1) Neutralise le HTML brut : supprime/dégrade les `RawBlock`/`RawInline` de format `html`. (2) Filtre les commandes TeX dangereuses **dans les nœuds `Math` et les blocs bruts** : `\input`, `\include`, `\includeonly`, `\openin`, `\openout`, `\write`, `\catcode`, `\csname`, `\endcsname`, `\newcommand`, `\renewcommand`, `\def`, `\let`, `\expandafter`, `\csname`, `\scantokens`… → remplacées par un commentaire ou supprimées (défense en profondeur ; l'isolation reste la protection principale). (3) Bloque les URLs d'images non `asset:` (remplace par un placeholder). |
+| `assets.lua` | Résout `asset:<id>` → chemin local de l'asset copié (PDF : `\includegraphics` ; HTML : `data:` URI inline). Applique la borne de taille par image. |
+
+Ordre d'application : `table`, `admonition`, `assets`, puis `safety` en dernier (il
+nettoie ce qui subsiste). Le contrat impose uniquement que `safety` tourne **après** les
+autres.
+
+## 7. Mesures de temps (contrat de la Phase 1)
+
+- Le worker chrono chaque étape (`prepare`, `pandoc`, `latex`, `total`) via `performance.now()`
+  ou `Date.now()` et les renvoie dans `timingsMs`.
+- **Cibles** : aperçu HTML < 300 ms (pandoc+filtres, hors file) ; PDF < 5 s pour 10 pages
+  (pandoc+xelatex). La Phase 1 (CLI RENDU) mesure et compare **avant** la Phase 2.
+- Le CLI de développement (`worker/src/cli.ts <fichier.md> --format html|pdf`) rejoue le
+  même pipeline et imprime un tableau de mesures — c'est l'outil de la Phase 1.
+
+## 8. Gestion des erreurs et des limites
+
+| Cas | Comportement |
+|-----|--------------|
+| `markdown` > `maxInputBytes` | échec immédiat `errorKind:"limits"` |
+| asset manquant/introuvable | placeholder « image manquante », le rendu continue |
+| image > 5 MiB ou trop d'images | les excédentaires deviennent des placeholders |
+| pandoc exit ≠ 0 | `errorKind:"pandoc"`, message tronqué (sans stacktrace complète) |
+| xelatex exit ≠ 0 après 3 passes | `errorKind:"latex"`, on inclut les 40 dernières lignes de log (sanitisées) |
+| dépassement `timeoutMs` | hard-kill du processus enfant, `errorKind:"timeout"` |
+| sortie > `maxOutputBytes` | `errorKind:"limits"` |
+| toute exception inattendue | `errorKind:"internal"`, message court |
+
+- `error` est **sanitisé** : pas de chemin absolu, pas de contenu utilisateur brut
+  tronqué à 500 octets, échappé (il sera rejoué tel quel dans l'UI et les logs).
+- Pas de retry côté worker ; BullMQ `attempts: 1` (un contenu hostile ne doit pas être
+  rejoué en boucle). Les retries éventuels sont décidés par le server (rare).
+
+## 9. Variables d'environnement du worker (config, pas secrets)
+
+| Variable | Exemple | Rôle |
+|----------|---------|------|
+| `REDIS_URL` | `redis://redis:6379` | file (réseau interne) |
+| `UPLOADS_DIR` | `/uploads` (ro) | lecture des assets |
+| `RESULTS_DIR` | `/results` (rw) | écriture des rendus |
+| `TMP_DIR` | `/workspace` (tmpfs) | répertoires par tâche |
+| `STYLE_DIR` | `/style` (ro, image) | `notebook.sty`, filtres, `preview.css` |
+| `WORKER_CONCURRENCY` | `2` | slots BullMQ |
+| `NODE_ENV` | `production` | |
+
+Aucun `DATABASE_URL`, aucun cookie/secret applicatif n'est visible par le worker.
