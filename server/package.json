@@ -3,11 +3,40 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Back — API Fastify, comptes, documents, partages, Hocuspocus (BACKEND). OSSATURE Phase 0 : dépendances et code en Phase 2, d'après contracts/.",
+  "description": "Back — API Fastify, comptes, documents, partages, Hocuspocus (BACKEND). Phase 2 : implémentation d'après contracts/.",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc -b",
-    "start": "node dist/index.js",
+    "start": "node dist/src/index.js",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/csrf-protection": "8.0.2",
+    "@fastify/multipart": "10.1.10",
+    "@fastify/rate-limit": "11.3.0",
+    "@fastify/static": "11.0.0",
+    "@hocuspocus/common": "4.10.0",
+    "@hocuspocus/extension-database": "4.10.0",
+    "@hocuspocus/server": "4.10.0",
+    "@node-rs/argon2": "2.2.2",
+    "bullmq": "6.7.14",
+    "crossws": "0.4.17",
+    "fastify": "5.12.9",
+    "ioredis": "6.1.1",
+    "pg": "8.23.1",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "4.10.0",
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "lib0": "0.2.121",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "ws": "8.23.2"
   }
 }

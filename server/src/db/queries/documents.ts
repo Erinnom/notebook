@@ -1,0 +1,165 @@
+/**
+ * queries/documents.ts — documents (yjs_state source de vérité, D3).
+ *
+ * Pagination par curseur keyset (updated_at, id) — openapi `cursor`/`limit`.
+ */
+
+import type { Pool } from "pg";
+
+export interface DocumentRow {
+  id: string;
+  owner_id: string;
+  title: string;
+  yjs_state: Buffer | null;
+  content_md: string | null;
+  latest_pdf_job_id: string | null;
+  created_at: Date;
+  updated_at: Date;
+  deleted_at: Date | null;
+}
+
+export interface DocumentMetaRow {
+  id: string;
+  title: string;
+  updated_at: Date;
+  owner_pseudo: string;
+}
+
+export interface ListOptions {
+  q?: string;
+  cursor?: { t: Date; id: string } | null;
+  limit: number;
+}
+
+export async function countActiveDocuments(pool: Pool, ownerId: string): Promise<number> {
+  const { rows } = await pool.query<{ n: string }>(
+    "SELECT count(*)::text AS n FROM documents WHERE owner_id = $1 AND deleted_at IS NULL",
+    [ownerId],
+  );
+  return Number(rows[0]!.n);
+}
+
+export async function createDocument(
+  pool: Pool,
+  input: { ownerId: string; title: string; yjsState: Buffer | null; contentMd: string | null },
+): Promise<DocumentRow> {
+  const { rows } = await pool.query<DocumentRow>(
+    `INSERT INTO documents (owner_id, title, yjs_state, content_md)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, owner_id, title, yjs_state, content_md, latest_pdf_job_id,
+               created_at, updated_at, deleted_at`,
+    [input.ownerId, input.title, input.yjsState, input.contentMd],
+  );
+  return rows[0]!;
+}
+
+export async function listDocuments(pool: Pool, ownerId: string, opts: ListOptions): Promise<{ items: DocumentMetaRow[]; nextCursor: string | null }> {
+  const params: unknown[] = [ownerId];
+  let where = "d.owner_id = $1 AND d.deleted_at IS NULL";
+  if (opts.q) {
+    params.push(`%${opts.q}%`);
+    where += ` AND (d.title ILIKE $${params.length} OR d.content_md ILIKE $${params.length})`;
+  }
+  if (opts.cursor) {
+    params.push(opts.cursor.t, opts.cursor.id);
+    const t = params.length - 1;
+    const id = params.length;
+    where += ` AND (d.updated_at, d.id) < ($${t}::timestamptz, $${id}::uuid)`;
+  }
+  params.push(opts.limit + 1);
+  const limitIdx = params.length;
+  const { rows } = await pool.query<DocumentMetaRow>(
+    `SELECT d.id, d.title, d.updated_at, u.pseudo AS owner_pseudo
+       FROM documents d
+       JOIN users u ON u.id = d.owner_id
+      WHERE ${where}
+      ORDER BY d.updated_at DESC, d.id DESC
+      LIMIT $${limitIdx}`,
+    params,
+  );
+  const items = rows.slice(0, opts.limit);
+  const hasMore = rows.length > opts.limit;
+  const last = items[items.length - 1];
+  const nextCursor = hasMore && last
+    ? Buffer.from(JSON.stringify({ t: last.updated_at.toISOString(), id: last.id })).toString("base64url")
+    : null;
+  return { items, nextCursor };
+}
+
+export function decodeCursor(cursor: string): { t: Date; id: string } | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { t?: string; id?: string };
+    if (typeof parsed.t === "string" && typeof parsed.id === "string") {
+      return { t: new Date(parsed.t), id: parsed.id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Document non supprimé, avec le nombre de partages actifs. */
+export async function getDocument(pool: Pool, id: string): Promise<(DocumentRow & { share_count: number }) | null> {
+  const { rows } = await pool.query<DocumentRow & { share_count: string }>(
+    `SELECT d.id, d.owner_id, d.title, d.yjs_state, d.content_md, d.latest_pdf_job_id,
+            d.created_at, d.updated_at, d.deleted_at,
+            (SELECT count(*)::text FROM shares s
+              WHERE s.document_id = d.id AND s.revoked_at IS NULL) AS share_count
+      FROM documents d
+     WHERE d.id = $1 AND d.deleted_at IS NULL`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { ...row, share_count: Number(row.share_count) };
+}
+
+export async function updateDocumentTitle(pool: Pool, id: string, title: string): Promise<DocumentRow | null> {
+  const { rows } = await pool.query<DocumentRow>(
+    `UPDATE documents SET title = $2, updated_at = now()
+      WHERE id = $1 AND deleted_at IS NULL
+      RETURNING id, owner_id, title, yjs_state, content_md, latest_pdf_job_id,
+                created_at, updated_at, deleted_at`,
+    [id, title],
+  );
+  return rows[0] ?? null;
+}
+
+/** Corbeille logicielle (30 j ; purge = tâche planifiée hors v1). */
+export async function softDeleteDocument(pool: Pool, id: string): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    "UPDATE documents SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL",
+    [id],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Écriture du snapshot Y.Doc + dérivation content_md (même transaction). */
+export async function storeDocumentState(
+  pool: Pool,
+  input: { documentId: string; yjsState: Buffer; contentMd: string },
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE documents
+          SET yjs_state = $2, content_md = $3, updated_at = now()
+        WHERE id = $1 AND deleted_at IS NULL`,
+      [input.documentId, input.yjsState, input.contentMd],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function setLatestPdfJob(pool: Pool, documentId: string, jobId: string): Promise<void> {
+  await pool.query(
+    "UPDATE documents SET latest_pdf_job_id = $2 WHERE id = $1",
+    [documentId, jobId],
+  );
+}

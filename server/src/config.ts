@@ -1,0 +1,63 @@
+/**
+ * config.ts — lecture de l'environnement (zod).
+ *
+ * Aligné sur `.env.example` (racine) et les variables fournies par
+ * `docker-compose.yml` au service `server`. Aucun secret n'est journalisé.
+ */
+
+import { z } from "zod";
+
+function isUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  /** URL publique (origines autorisées par défaut + construction des `url` de partage). */
+  PUBLIC_URL: z.string().refine(isUrl, "PUBLIC_URL doit être une URL").default("http://localhost:3000"),
+  /** Origines WebSocket autorisées, séparées par des espaces. Vide = origine de PUBLIC_URL. */
+  ALLOWED_ORIGINS: z.string().default(""),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL requis"),
+  REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
+  CSRF_SECRET: z.string().min(1, "CSRF_SECRET requis").default("change-me-csrf-secret-32-bytes-min"),
+  SESSION_TTL_SEC: z.coerce.number().int().positive().default(2_592_000),
+  ARGON2_MEMORY_COST: z.coerce.number().int().min(1024).default(65_536),
+  ARGON2_TIME_COST: z.coerce.number().int().min(1).default(3),
+  ARGON2_PARALLELISM: z.coerce.number().int().min(1).default(4),
+  RENDER_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  RENDER_MAX_INPUT_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024),
+  RENDER_MAX_OUTPUT_BYTES: z.coerce.number().int().positive().default(64 * 1024 * 1024),
+  RENDER_MAX_PAGES: z.coerce.number().int().positive().default(400),
+  RATE_LIMIT_WINDOW_SEC: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+  UPLOADS_DIR: z.string().min(1).default("/uploads"),
+  RESULTS_DIR: z.string().min(1).default("/results"),
+});
+
+export type Config = z.infer<typeof EnvSchema>;
+
+/** Origines autorisées pour l'upgrade WS : ALLOWED_ORIGINS, sinon l'origine de PUBLIC_URL. */
+export function allowedOrigins(config: Config): string[] {
+  const explicit = config.ALLOWED_ORIGINS.split(/\s+/).map((s) => s.trim()).filter((s) => s.length > 0);
+  if (explicit.length > 0) return explicit;
+  try {
+    return [new URL(config.PUBLIC_URL).origin];
+  } catch {
+    return [];
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = EnvSchema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Configuration invalide — ${issues}`);
+  }
+  return parsed.data;
+}

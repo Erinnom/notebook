@@ -1,0 +1,70 @@
+/**
+ * queries/assets.ts — images téléversées (data-model §2.4).
+ *
+ * `storage_path` = `uploads/<document_id>/<asset_id>.<ext>` (déterministe,
+ * aucune part du nom d'origine dans le chemin).
+ */
+
+import type { Pool } from "pg";
+
+export interface AssetRow {
+  id: string;
+  document_id: string;
+  filename: string;
+  mime: string;
+  byte_size: number;
+  sha256: Buffer;
+  storage_path: string;
+  created_at: Date;
+}
+
+export async function countAssets(pool: Pool, documentId: string): Promise<number> {
+  const { rows } = await pool.query<{ n: string }>(
+    "SELECT count(*)::text AS n FROM assets WHERE document_id = $1",
+    [documentId],
+  );
+  return Number(rows[0]!.n);
+}
+
+export async function createAsset(
+  pool: Pool,
+  input: {
+    documentId: string;
+    filename: string;
+    mime: string;
+    byteSize: number;
+    sha256: Buffer;
+    storagePath: string;
+  },
+): Promise<AssetRow> {
+  const { rows } = await pool.query<AssetRow>(
+    `INSERT INTO assets (document_id, filename, mime, byte_size, sha256, storage_path)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, document_id, filename, mime, byte_size, sha256, storage_path, created_at`,
+    [input.documentId, input.filename, input.mime, input.byteSize, input.sha256, input.storagePath],
+  );
+  return rows[0]!;
+}
+
+export async function findAssetById(pool: Pool, id: string): Promise<AssetRow | null> {
+  const { rows } = await pool.query<AssetRow>(
+    `SELECT id, document_id, filename, mime, byte_size, sha256, storage_path, created_at
+       FROM assets WHERE id = $1`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+/** Manifeste pour le payload RenderJob (`relPath` relatif à UPLOADS_DIR). */
+export async function listAssetManifest(pool: Pool, documentId: string): Promise<Array<{ id: string; relPath: string; mime: string; byteSize: number }>> {
+  const { rows } = await pool.query<{ id: string; storage_path: string; mime: string; byte_size: string }>(
+    "SELECT id, storage_path, mime, byte_size::text FROM assets WHERE document_id = $1 ORDER BY created_at",
+    [documentId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    relPath: r.storage_path.replace(/^uploads\//, ""),
+    mime: r.mime,
+    byteSize: Number(r.byte_size),
+  }));
+}
