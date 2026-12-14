@@ -17,7 +17,8 @@
 
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { detectEngine, loadEnv, renderJob, type LatexEngine } from "./render.js";
+import { loadEnv } from "./env.js";
+import { detectEngine, renderJob, type LatexEngine } from "./render.js";
 import type { RenderJob, RenderResult } from "./types.js";
 
 const env = loadEnv();
