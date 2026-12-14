@@ -1,0 +1,16 @@
+%% texmf.cnf embarqué du worker — contrat render-job.md §5.
+%%
+%% openin_any = p / openout_any = p : TeX ne lit et n'écrit que dans
+%% l'arborescence du répertoire de tâche (défense en profondeur, avec
+%% -no-shell-escape et --sandbox).
+%%
+%% IMPORTANT (kpathsea) : TEXMFCNF est un chemin de recherche — kpathsea
+%% ne lit QUE le premier texmf.cnf trouvé, il ne fusionne pas plusieurs
+%% fichiers. Le pipeline (render.ts, engine podman) écrit donc au
+%% démarrage de chaque tâche un TEXMFCNF fusionné :
+%%   texmf.cnf de l'image TeX Live (races, arbre TEXMF…)
+%%   + ce fragment (openin_any/openout_any en dernier, il prime).
+%% Ce fichier reste la source de vérité des surcharges du worker.
+
+openin_any = p
+openout_any = p

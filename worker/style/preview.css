@@ -1,0 +1,118 @@
+/*
+ * preview.css — CSS d'aperçu HTML autonome, imitant style/notebook.sty
+ * (mêmes couleurs, mêmes admonitions, même typographie sobre).
+ * Injecté dans le <head> du HTML autonome par le pipeline (render.ts).
+ */
+
+:root {
+  --nb-ink: #1f2937;
+  --nb-muted: #6b7280;
+  --nb-rule: #9ca3af;
+  --nb-code-bg: #f3f4f6;
+  --nb-info: #2e86ab;
+  --nb-warning: #d97706;
+  --nb-danger: #dc2626;
+  --nb-tip: #16a34a;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-family: "DejaVu Serif", "Liberation Serif", Georgia, serif;
+  color: var(--nb-ink);
+  background: #ffffff;
+  max-width: 46rem;
+  margin: 2.5rem auto;
+  padding: 0 1.25rem;
+  line-height: 1.55;
+}
+
+/* Titres : mêmes niveaux/graisses que le .sty (titlesec) */
+h1, h2, h3, h4, h5, h6 {
+  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  color: var(--nb-ink);
+  line-height: 1.25;
+}
+h1 { font-size: 1.6rem; margin-top: 2.2rem; }
+h2 { font-size: 1.3rem; margin-top: 1.8rem; }
+h3 { font-size: 1.1rem; margin-top: 1.4rem; }
+
+a { color: var(--nb-ink); }
+
+/* Code */
+code, pre, kbd, samp {
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 0.85em;
+}
+pre {
+  background: var(--nb-code-bg);
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  padding: 0.6rem 0.8rem;
+  overflow-x: auto;
+}
+code { background: var(--nb-code-bg); border-radius: 3px; padding: 0.1em 0.3em; }
+pre code { background: none; padding: 0; }
+
+/* Tableaux : trame booktabs (règle forte haut/bas, fine sous l'en-tête) */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0;
+  border-top: 1.5pt solid var(--nb-ink);
+  border-bottom: 1.5pt solid var(--nb-ink);
+}
+thead th {
+  border-bottom: 0.6pt solid var(--nb-rule);
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+}
+tbody td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 0.4pt solid #e5e7eb;
+}
+tbody tr:last-child td { border-bottom: none; }
+caption {
+  caption-side: top;
+  text-align: left;
+  color: var(--nb-muted);
+  font-size: 0.9em;
+  padding-bottom: 0.3rem;
+}
+
+/* Admonitions : <div class="admonition info|warning|danger|tip"> */
+.admonition {
+  border-left: 3px solid;
+  border-radius: 3px;
+  padding: 0.55rem 0.8rem;
+  margin: 1rem 0;
+}
+.admonition::before {
+  display: block;
+  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  font-weight: bold;
+  font-size: 0.85rem;
+  margin-bottom: 0.2rem;
+}
+.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 7%, #fff); }
+.admonition.info::before    { content: "Information"; color: var(--nb-info); }
+.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 7%, #fff); }
+.admonition.warning::before { content: "Attention";   color: var(--nb-warning); }
+.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 7%, #fff); }
+.admonition.danger::before  { content: "Danger";      color: var(--nb-danger); }
+.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 7%, #fff); }
+.admonition.tip::before     { content: "Astuce";      color: var(--nb-tip); }
+
+/* Math : rendu brut \( ... \) (pas de MathJax en Phase 1) */
+.math.display { margin: 0.8rem 0; }
+
+/* Images */
+img { max-width: 100%; height: auto; }
+figure { margin: 1rem 0; }
+figcaption { color: var(--nb-muted); font-size: 0.85em; }
+
+/* Listes de tâches */
+input[type="checkbox"] { margin-right: 0.4em; }

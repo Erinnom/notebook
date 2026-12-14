@@ -3,11 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Rendu — pipeline pandoc/Lua/XeLaTeX + worker BullMQ (RENDU). OSSATURE Phase 0 : dépendances et code en Phase 1, d'après contracts/render-job.md.",
+  "description": "Rendu — pipeline pandoc/Lua/XeLaTeX + worker BullMQ (RENDU). Phase 1 : prototype CLI + mesures (contracts/render-job.md).",
   "scripts": {
     "cli": "tsx src/cli.ts",
-    "start": "node dist/index.js",
+    "start": "node dist/src/cli.js",
     "build": "tsc -b",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "bullmq": "6.7.14",
+    "ioredis": "6.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

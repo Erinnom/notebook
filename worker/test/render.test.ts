@@ -1,0 +1,333 @@
+/**
+ * render.test.ts — non-régression fonctionnelle du pipeline Phase 1.
+ *
+ * Couvre : validateurs du contrat (§2/§3), sanitisation d'erreur,
+ * extraction d'assets, lecture du pageCount, et rendus bout-en-bout
+ * (HTML + PDF) de fixtures/reference.md avec preuve de neutralisation
+ * des éléments hostiles.
+ */
+import { describe, it, expect, beforeAll } from "vitest";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import {
+  DEFAULT_LIMITS,
+  validateRenderJob,
+  validateRenderResult,
+  type RenderJob,
+} from "../src/types.js";
+import {
+  renderJob,
+  sanitizeError,
+  referencedAssetIds,
+  pageCountFromLatexLog,
+  sha256Hex,
+  detectEngine,
+  type LatexEngine,
+} from "../src/render.js";
+import { loadEnv, workerRoot } from "../src/env.js";
+
+const fixtures = path.join(workerRoot, "fixtures");
+const referenceMd = fs.readFileSync(path.join(fixtures, "reference.md"), "utf8");
+
+/** Cherche un binaire dans PATH puis dans ~/.local/bin (pandoc y vit). */
+function findBin(name: string): string | null {
+  try {
+    return execFileSync("which", [name], { encoding: "utf8" }).trim() || null;
+  } catch {
+    const home = process.env["HOME"] ?? "";
+    const candidate = path.join(home, ".local", "bin", name);
+    return fs.existsSync(candidate) ? candidate : null;
+  }
+}
+
+const pandocBin = findBin("pandoc");
+const podmanBin = findBin("podman");
+const e2e = pandocBin !== null && podmanBin !== null ? describe : describe.skip;
+
+function scratchDir(name: string): string {
+  const dir = path.join(workerRoot, ".tmp", `test-${name}`);
+  fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "results"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "jobs"), { recursive: true });
+  return dir;
+}
+
+function makeJob(format: "html" | "pdf", markdown: string, overrides: Partial<RenderJob> = {}): RenderJob {
+  return {
+    jobId: crypto.randomUUID(),
+    documentId: crypto.randomUUID(),
+    format,
+    markdown,
+    sourceHash: sha256Hex(markdown),
+    assets: [],
+    requestedBy: null,
+    limits: { ...DEFAULT_LIMITS },
+    ...overrides,
+  };
+}
+
+function testEnv(name: string) {
+  const dir = scratchDir(name);
+  return {
+    dir,
+    env: loadEnv({
+      uploadsDir: path.join(dir, "uploads"),
+      resultsDir: path.join(dir, "results"),
+      tmpDir: path.join(dir, "jobs"),
+      ...(pandocBin !== null ? { pandocBin } : {}),
+    }),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Validateurs du contrat                                              */
+/* ------------------------------------------------------------------ */
+
+describe("validateRenderJob (§2)", () => {
+  const base = makeJob("pdf", "# x");
+
+  it("accepte un payload complet et valide", () => {
+    const r = validateRenderJob(JSON.parse(JSON.stringify(base)));
+    expect(r.ok).toBe(true);
+  });
+
+  it("rejette un jobId non-uuid", () => {
+    const r = validateRenderJob({ ...base, jobId: "pas-un-uuid" });
+    expect(r.ok).toBe(false);
+  });
+
+  it("rejette un format inconnu", () => {
+    const r = validateRenderJob({ ...base, format: "docx" });
+    expect(r.ok).toBe(false);
+  });
+
+  it("rejette des limites non positives", () => {
+    const r = validateRenderJob({ ...base, limits: { ...DEFAULT_LIMITS, timeoutMs: 0 } });
+    expect(r.ok).toBe(false);
+  });
+
+  it("rejette un sourceHash non sha256", () => {
+    const r = validateRenderJob({ ...base, sourceHash: "abc123" });
+    expect(r.ok).toBe(false);
+  });
+
+  it("accepte requestedBy user et guest", () => {
+    expect(validateRenderJob({ ...base, requestedBy: { kind: "user", id: "u1" } }).ok).toBe(true);
+    expect(validateRenderJob({ ...base, requestedBy: { kind: "guest", shareId: "s1" } }).ok).toBe(true);
+    expect(validateRenderJob({ ...base, requestedBy: { kind: "user" } }).ok).toBe(false);
+  });
+});
+
+describe("validateRenderResult (§3)", () => {
+  const done = {
+    jobId: crypto.randomUUID(),
+    status: "done",
+    resultPath: `${crypto.randomUUID()}.pdf`,
+    outputBytes: 1234,
+    pageCount: 3,
+    timingsMs: { prepare: 1, pandoc: 2, latex: 3, total: 6 },
+    error: null,
+    errorKind: null,
+  };
+
+  it("accepte un résultat done", () => {
+    expect(validateRenderResult(done).ok).toBe(true);
+  });
+
+  it("rejette un resultPath avec un chemin (doit être nu)", () => {
+    expect(validateRenderResult({ ...done, resultPath: "/results/x.pdf" }).ok).toBe(false);
+    expect(validateRenderResult({ ...done, resultPath: "a/b.pdf" }).ok).toBe(false);
+  });
+
+  it("exige error+errorKind si failed", () => {
+    const failed = { ...done, status: "failed", resultPath: null, outputBytes: null, error: "boom", errorKind: "latex" };
+    expect(validateRenderResult(failed).ok).toBe(true);
+    expect(validateRenderResult({ ...failed, errorKind: "boom" }).ok).toBe(false);
+    expect(validateRenderResult({ ...failed, error: null }).ok).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Utilitaires purs                                                    */
+/* ------------------------------------------------------------------ */
+
+describe("sanitizeError", () => {
+  it("remplace les chemins absolus et borne à 500 octets", () => {
+    const long = "x".repeat(900);
+    const msg = `/home/maxime/Projects/notebook/worker/.tmp/jobs/abc : ${long}`;
+    const out = sanitizeError(msg, ["/home/maxime/Projects/notebook/worker/.tmp/jobs/abc"]);
+    expect(out).not.toContain("/home/maxime");
+    expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("referencedAssetIds", () => {
+  it("extraction dédoublonnée des asset:<id>", () => {
+    const ids = referencedAssetIds("![a](asset:logo) ![b](asset:logo) ![c](asset:autre-1)");
+    expect(ids).toEqual(["logo", "autre-1"]);
+  });
+
+  it("liste vide sans référence", () => {
+    expect(referencedAssetIds("![x](https://example.org/a.png)")).toEqual([]);
+  });
+});
+
+describe("pageCountFromLatexLog", () => {
+  it("lit le compte de pages du .log xelatex", async () => {
+    const dir = scratchDir("pagelog");
+    const file = path.join(dir, "x.log");
+    await fsp.writeFile(file, "…\nOutput written on output.pdf (10 pages, 45211 bytes).\n");
+    expect(await pageCountFromLatexLog(file)).toBe(10);
+    await fsp.writeFile(file, "Output written on output.pdf (1 page, 100 bytes).\n");
+    expect(await pageCountFromLatexLog(file)).toBe(1);
+    expect(await pageCountFromLatexLog(path.join(dir, "absent.log"))).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Limites (§8)                                                        */
+/* ------------------------------------------------------------------ */
+
+e2e("limites et hard-kill", () => {
+  it("échoue immédiat si markdown > maxInputBytes", async () => {
+    const { env } = testEnv("limits");
+    const job = makeJob("html", "x".repeat(2048), { limits: { ...DEFAULT_LIMITS, maxInputBytes: 1024 } });
+    const res = await renderJob(job, { env });
+    expect(res.status).toBe("failed");
+    expect(res.errorKind).toBe("limits");
+    expect(validateRenderResult(res).ok).toBe(true);
+  });
+
+  it("hard-kill : pandoc trop lent → errorKind timeout", async () => {
+    const { env, dir } = testEnv("timeout");
+    // faux « pandoc » qui dort 5 s : le deadline tue le processus
+    const slow = path.join(dir, "slow-pandoc.sh");
+    await fsp.writeFile(slow, "#!/bin/sh\nsleep 5\n");
+    await fsp.chmod(slow, 0o755);
+    const env2 = loadEnv({
+      uploadsDir: env.uploadsDir,
+      resultsDir: env.resultsDir,
+      tmpDir: env.tmpDir,
+      pandocBin: slow,
+    });
+    const job = makeJob("html", "# x", { limits: { ...DEFAULT_LIMITS, timeoutMs: 1_500 } });
+    const res = await renderJob(job, { env: env2 });
+    expect(res.status).toBe("failed");
+    expect(res.errorKind).toBe("timeout");
+    expect(validateRenderResult(res).ok).toBe(true);
+  }, 30_000);
+});
+
+/* ------------------------------------------------------------------ */
+/* Rendus bout-en-bout : neutralisation des éléments hostiles         */
+/* ------------------------------------------------------------------ */
+
+e2e("rendu HTML de reference.md", () => {
+  let html = "";
+  beforeAll(async () => {
+    const { env, dir } = testEnv("html-e2e");
+    // asset de démonstration disponible dans UPLOADS_DIR
+    await fsp.copyFile(path.join(fixtures, "assets", "demo-logo.png"), path.join(env.uploadsDir, "demo-logo.png"));
+    const stat = await fsp.stat(path.join(env.uploadsDir, "demo-logo.png"));
+    const job = makeJob("html", referenceMd, {
+      assets: [{ id: "demo-logo", relPath: "demo-logo.png", mime: "image/png", byteSize: stat.size }],
+    });
+    const res = await renderJob(job, { env, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    expect(validateRenderResult(res).ok).toBe(true);
+    // resultPath : nom nu dans resultsDir
+    expect(res.resultPath).toBe(`${job.jobId}.html`);
+    expect(res.resultPath).not.toContain(path.sep);
+    const out = path.join(dir, "results", res.resultPath!);
+    expect(fs.existsSync(out)).toBe(true);
+    html = await fsp.readFile(out, "utf8");
+  }, 60_000);
+
+  it("contient les 4 admonitions stylées", () => {
+    for (const kind of ["info", "warning", "danger", "tip"]) {
+      expect(html).toContain(`class="admonition ${kind}"`);
+    }
+  });
+
+  it("neutralise le HTML brut (script)", () => {
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("alert(");
+    expect(html).not.toContain("document.write");
+  });
+
+  it("neutralise \\write18 et javascript:", () => {
+    expect(html).not.toContain("write18");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("neutralise l'image externe (pas d'URL distante inlinée)", () => {
+    expect(html).not.toContain("https://example.org/remote.png");
+  });
+
+  it("résout l'asset asset:demo-logo (image inlinée data:)", () => {
+    expect(html).toContain("<img");
+    expect(html).toContain("data:image/png");
+  });
+
+  it("rend tableaux, maths et code", () => {
+    expect(html).toContain("<table");
+    expect(html).toContain("<math"); // MathML par défaut en HTML
+    expect(html).toContain("<code");
+  });
+});
+
+e2e("rendu PDF de reference.md", () => {
+  let tex = "";
+  let pdfPath = "";
+  let pageCount = 0;
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env, dir } = testEnv("pdf-e2e");
+    await fsp.copyFile(path.join(fixtures, "assets", "demo-logo.png"), path.join(env.uploadsDir, "demo-logo.png"));
+    const stat = await fsp.stat(path.join(env.uploadsDir, "demo-logo.png"));
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", referenceMd, {
+      assets: [{ id: "demo-logo", relPath: "demo-logo.png", mime: "image/png", byteSize: stat.size }],
+    });
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(validateRenderResult(res).ok).toBe(true);
+    expect(res.resultPath).toBe(`${job.jobId}.pdf`);
+    pdfPath = path.join(dir, "results", res.resultPath!);
+    pageCount = res.pageCount ?? 0;
+    // le répertoire de tâche est conservé : inspecter le .tex intermédiaire
+    const jobDir = path.join(env.tmpDir, job.jobId);
+    tex = await fsp.readFile(path.join(jobDir, "output.tex"), "utf8");
+  }, 120_000);
+
+  it("produit un PDF valide avec pageCount ≥ 1", async () => {
+    const buf = await fsp.readFile(pdfPath);
+    expect(buf.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    expect(pageCount).toBeGreaterThanOrEqual(1);
+    // recoupement avec pdfinfo (présent sur l'hôte)
+    try {
+      const info = execFileSync("pdfinfo", [pdfPath], { encoding: "utf8" });
+      const m = info.match(/Pages:\s+(\d+)/);
+      if (m !== null) expect(Number(m[1])).toBe(pageCount);
+    } catch {
+      /* pdfinfo absent : on garde le comptage du .log */
+    }
+  });
+
+  it("le .tex contient les notebox et l'asset, pas d'hostiles", () => {
+    for (const kind of ["info", "warning", "danger", "tip"]) {
+      expect(tex).toContain(`\\begin{notebox}{${kind}}`);
+    }
+    expect(tex).toContain("demo-logo.png");
+    expect(tex).not.toContain("<script>");
+    expect(tex).not.toContain("write18");
+    expect(tex).not.toContain("javascript:");
+  });
+});

@@ -1,0 +1,138 @@
+%% notebook.sty — style d'export PDF par défaut du projet Notebook.
+%%
+%% Contrat : contracts/render-job.md (§5, §6) — injecté dans le
+%% préambule LaTeX par pandoc (-H style/header-notebook.tex), compilé
+%% avec XeLaTeX (TeX Live 2026). Sobre et auto-porteur : ne charge que
+%% des paquets standards TL2026.
+%%
+%% Position d'injection vérifiée (pandoc 3.14, template par défaut) :
+%% après le bloc fancyvrb/Highlighting du template, avant bookmark
+%% (qui charge hyperref) et le \hypersetup du template. Conséquences :
+%%   - \hypersetup différé via \AtBeginDocument ;
+%%   - l'environnement Highlighting est redéfini (breaklines) après
+%%     suppression de la définition du template.
+%%
+%% Le préambule pandoc charge déjà (writer latex par défaut) :
+%% xcolor, amsmath, unicode-math+fontspec (xetex), lmodern, fancyvrb,
+%% bookmark→hyperref, xurl. Ce fichier complète.
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{notebook}[2026-12-14 v0.1 Notebook : style d'export PDF]
+
+%% ------------------------------------------------------------------
+%% Polices (fontspec ; déjà chargé via unicode-math par le template
+%% pandoc en XeLaTeX — \usepackage{fontspec} sans option ne clash pas).
+%% Polices présentes dans l'image texlive/texlive (DejaVu*).
+%% ------------------------------------------------------------------
+\usepackage{fontspec}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont{DejaVu Sans Mono}[Scale=MatchLowercase]
+
+%% ------------------------------------------------------------------
+%% Géométrie
+%% ------------------------------------------------------------------
+\usepackage[a4paper,margin=2.2cm,headheight=12pt]{geometry}
+
+%% ------------------------------------------------------------------
+%% Couleurs (palette alignée sur l'aperçu HTML, cf. style/preview.css)
+%% ------------------------------------------------------------------
+\definecolor{nb-ink}{HTML}{1F2937}
+\definecolor{nb-muted}{HTML}{6B7280}
+\definecolor{nb-rule}{HTML}{9CA3AF}
+%% Noms courts attendus par l'environnement \notebox{<classe>} :
+\definecolor{info}{HTML}{2E86AB}
+\definecolor{warning}{HTML}{D97706}
+\definecolor{danger}{HTML}{DC2626}
+\definecolor{tip}{HTML}{16A34A}
+
+%% ------------------------------------------------------------------
+%% Titres
+%% ------------------------------------------------------------------
+\usepackage{titlesec}
+\titleformat{\section}
+  {\Large\bfseries\color{nb-ink}}{\thesection}{0.6em}{}
+\titleformat{\subsection}
+  {\large\bfseries\color{nb-ink}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}
+  {\normalsize\bfseries\color{nb-ink}}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{2.0ex minus 0.2ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.6ex minus 0.2ex}{0.6ex}
+
+%% ------------------------------------------------------------------
+%% Tableaux : règles booktabs (\toprule/\midrule/\bottomrule émis par
+%% pandoc) + trame de couleurs.
+%% NB : le template pandoc ne charge longtable/booktabs/caption que
+%% sous $if(tables)$ — un document SANS tableau n'aurait pas
+%% \aboverulesep. On charge booktabs ici (no-op si déjà chargé).
+%% ------------------------------------------------------------------
+\usepackage{booktabs}
+\usepackage{colortbl}
+\arrayrulecolor{nb-rule}
+\setlength{\arrayrulewidth}{0.4pt}
+\setlength{\aboverulesep}{1.5pt}
+\setlength{\belowrulesep}{1.5pt}
+\setlength{\doublerulesep}{1.5pt}
+
+%% ------------------------------------------------------------------
+%% Code : réécriture de l'environnement Highlighting du template
+%% pandoc avec coupe de ligne (fvextra). La définition du template
+%% étant déjà posée au moment de l'injection, on efface d'abord les
+%% commandes d'environnement (\relax les rend rédefinissables).
+%% ------------------------------------------------------------------
+\usepackage{fvextra}
+\makeatletter
+\let\Highlighting\relax
+\let\endHighlighting\relax
+\makeatother
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+
+%% ------------------------------------------------------------------
+%% Admonitions : environnement tcolorbox `\notebox{<classe>}`.
+%%
+%% L'argument est le nom de la classe (info/warning/danger/tip) ; il
+%% sélectionne la couleur (ci-dessus) et le titre. L'API
+%% `\newtcolorbox{name}[1]{...}` (ancienne API, toujours supportée en
+%% TL2026) est la seule à accepter un environnement avec argument :
+%% `\NewTColorBox{name}[1]{...}` rejette `[1]` (« Invalid argument
+%% type '[' »), cf. REPORT-phase1.md.
+%% ------------------------------------------------------------------
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+% NB : le `\makeatother` de la section fvextra laisse `@` en catcode
+% « autre » ; sans rouvrir `\makeatletter`, `\nbtitle@info` se
+% tokenize en `\nbtitle` + le texte « @info », et ce texte résiduel
+% dans le préambule déclenche l'erreur « Missing \begin{document} »
+% (mécanisme \@nodocument via \everypar). D'où ce bloc protégé.
+\makeatletter
+\providecommand{\nbtitle@info}{Information}
+\providecommand{\nbtitle@warning}{Attention}
+\providecommand{\nbtitle@danger}{Danger}
+\providecommand{\nbtitle@tip}{Astuce}
+\makeatother
+
+\newtcolorbox{notebox}[1]{%
+  breakable,
+  enhanced,
+  colback=#1!7,
+  colframe=#1!55!black,
+  boxrule=0.4pt,
+  arc=1.5mm,
+  coltitle=white,
+  colbacktitle=#1!55!black,
+  title={\csname nbtitle@#1\endcsname},
+  fonttitle=\bfseries\small,
+  left=2mm,right=2mm,top=1.5mm,bottom=1.5mm,
+  before skip=1.2ex,after skip=1.2ex
+}
+
+%% ------------------------------------------------------------------
+%% Liens (hyperref pas encore chargé à ce point du préambule :
+%% bookmark le charge plus loin → différé).
+%% ------------------------------------------------------------------
+\AtBeginDocument{%
+  \hypersetup{colorlinks=true,urlcolor=nb-ink,linkcolor=nb-ink}%
+}
+
+\endinput
