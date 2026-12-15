@@ -118,11 +118,15 @@ export function useRender(options: UseRenderOptions): RenderState {
   const { markdown, enabled, pseudo, api } = options;
   const [state, setState] = useState<RenderState>(INITIAL_STATE);
 
-  // Références stables pour les callbacks asynchrones.
+  // Références stables pour les callbacks asynchrones. `markdownRef` évite une
+  // closure obsolète dans `runPipeline` (mémoïsé avec deps []) : le body envoyé
+  // correspond toujours au markdown courant au moment du déclenchement.
   const apiRef = useRef(api);
   apiRef.current = api;
   const pseudoRef = useRef(pseudo);
   pseudoRef.current = pseudo;
+  const markdownRef = useRef(markdown);
+  markdownRef.current = markdown;
 
   // Cycle rapide : un seul à la fois.
   const quickController = useRef<AbortController | null>(null);
@@ -157,7 +161,7 @@ export function useRender(options: UseRenderOptions): RenderState {
       setStatePatch({ ...(kind === 'quick' ? { quickPhase: 'pending', quickError: null } : { pdfPhase: 'pending', pdfError: null }) });
 
       try {
-        const body: RenderRequest = { format, markdown };
+        const body: RenderRequest = { format, markdown: markdownRef.current };
         if (pseudoRef.current) body.pseudo = pseudoRef.current;
         const accepted = await apiRef.current.start(body, signal);
         if (signal.aborted) return;

@@ -83,8 +83,17 @@ export interface RequestOptions {
 /**
  * Requête API typée. Retourne le corps JSON désérialisé (ou `undefined` pour
  * un 204). Lève `ApiError` sur réponse non 2xx.
+ *
+ * CSRF : la première mutation d'un client peut obtenir 403 (« Missing csrf
+ * secret ») ; le server renvoie alors Set-Cookie + `x-csrf-token` (capturé et
+ * mis en cache avant le throw) → on rejoue la requête une fois avec le jeton
+ * dérivé frais (convention server REPORT D3, vérifiée par curl).
  */
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+  retried = false,
+): Promise<T> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
   let body: BodyInit | undefined;
@@ -126,6 +135,11 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok) {
+    // Retry CSRF unique : 403 sur mutation + jeton frais offert par le server
+    // (le cookie `_csrf` est désormais stocké par le navigateur).
+    if (!retried && method !== 'GET' && method !== 'HEAD' && response.status === 403 && responseToken) {
+      return apiRequest<T>(path, options, true);
+    }
     const errorBody = (parsed as ErrorBody | null)?.error;
     throw new ApiError(
       response.status,
