@@ -255,6 +255,18 @@ e2e("rendu HTML de reference.md", () => {
     }
   });
 
+  it("alias de la syntaxe du template : note→info, important→danger", () => {
+    // `::: note` previewe comme une info, `::: important` comme un danger :
+    // deux occurrences de chaque classe (contractuel + alias).
+    const count = (cls: string): number => (html.match(new RegExp(`class="admonition ${cls}"`, "g")) ?? []).length;
+    expect(count("info")).toBeGreaterThanOrEqual(2);
+    expect(count("danger")).toBeGreaterThanOrEqual(2);
+    expect(html).toContain("Ceci est une note (syntaxe du template).");
+    expect(html).toContain("Ceci est un point critique (syntaxe du template).");
+    // Attribut title= : le contenu survit (le titre HTML reste la classe).
+    expect(html).toContain("Ceci est un avertissement avec titre surchargé.");
+  });
+
   it("neutralise le HTML brut (script)", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("alert(");
@@ -321,10 +333,34 @@ e2e("rendu PDF de reference.md", () => {
     }
   });
 
-  it("le .tex contient les notebox et l'asset, pas d'hostiles", () => {
-    for (const kind of ["info", "warning", "danger", "tip"]) {
-      expect(tex).toContain(`\\begin{notebox}{${kind}}`);
-    }
+  it("le .tex utilise le template Erinnom/pdf-template", () => {
+    // Le template pandoc du dépôt est bien le squelette du document :
+    // documentclass article + chargement du style du template.
+    expect(tex).toContain("\\documentclass[a4paper,11pt]{article}");
+    expect(tex).toContain("\\usepackage{template-style}");
+    // Le style vendoré porte la palette Glacis du template et la police Carlito.
+    const sty = fs.readFileSync(path.join(workerRoot, "style", "template-style.sty"), "utf8");
+    expect(sty).toContain("\\definecolor{accent}");
+    expect(sty).toContain("Carlito");
+  });
+
+  it("le .tex contient les encadrés du template et l'asset, pas d'hostiles", () => {
+    // Syntaxe du contrat (.info/.warning/.danger/.tip) → environnements
+    // tcolorbox du template avec les titres par défaut.
+    expect(tex).toContain("\\begin{calloutnote}{Note}");
+    expect(tex).toContain("\\begin{calloutwarning}{Attention}");
+    expect(tex).toContain("\\begin{calloutimportant}{Important}");
+    expect(tex).toContain("\\begin{callouttip}{Astuce}");
+    // Alias de la syntaxe native du template (note/important) : mêmes
+    // environnements que les classes canoniques correspondantes.
+    expect((tex.match(/\\begin\{calloutnote\}\{Note\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect((tex.match(/\\begin\{calloutimportant\}\{Important\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    // Attribut title= surchargé.
+    expect(tex).toContain("\\begin{calloutwarning}{Titre personnalisé}");
+    // Bloc sans langage → encadré codebox (callouts.lua).
+    expect(tex).toContain("\\begin{codebox}");
+    // Tableaux re-stylés par callouts.lua (en-tête coloré).
+    expect(tex).toContain("\\cellcolor{accent}");
     expect(tex).toContain("demo-logo.png");
     expect(tex).not.toContain("<script>");
     expect(tex).not.toContain("write18");

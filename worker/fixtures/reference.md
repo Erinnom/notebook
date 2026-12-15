@@ -45,6 +45,20 @@ Ceci est un danger.
 Ceci est une astuce.
 :::
 
+Syntaxe native du template (alias de la syntaxe du contrat) :
+
+::: note
+Ceci est une note (syntaxe du template).
+:::
+
+::: important
+Ceci est un point critique (syntaxe du template).
+:::
+
+::: {.warning title="Titre personnalisé"}
+Ceci est un avertissement avec titre surchargé.
+:::
+
 ## Mathématiques
 
 Équation en ligne : $E = mc^2$, et en display :
@@ -61,6 +75,13 @@ end
 
 ```html
 <p>exemple de bloc de code html</p>
+```
+
+Bloc sans langage — mis en encadré `codebox` par callouts.lua (template) :
+
+```
+SORTIE BRUTE D'UN PROGRAMME
+ligne 2 de la sortie
 ```
 
 ## Asset

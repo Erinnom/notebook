@@ -19,7 +19,7 @@ export interface WorkerEnv {
   resultsDir: string;
   /** Répertoires par tâche (tmpfs en production). */
   tmpDir: string;
-  /** notebook.sty, filtres Lua, preview.css, header-notebook.tex. */
+  /** template.latex + template-style.sty (PDF), preview.css (HTML). */
   styleDir: string;
   /** Filtres Lua (par défaut : <dossierDuPaquet>/filters). */
   filtersDir: string;

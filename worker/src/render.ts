@@ -5,7 +5,7 @@
  *   1. préparation   : TMP_DIR/<jobId>/, input.md, copie des assets, manifeste ;
  *   2. réécriture    : déléguée au filtre Lua assets.lua (option prévue par le §4.2) ;
  *   3. pandoc        : drapeaux §5 (--sandbox, -raw_tex-raw_attribute, filtres §6,
- *                      --resource-path, -H) ;
+ *                      --resource-path, --template=template.latex pour le PDF) ;
  *   4. XeLaTeX       : via le « engine » abstrait (binaire ou podman), jusqu'à
  *                      3 passes jusqu'à stabilisation des références ;
  *   5. post-traitement : validation (%PDF, taille, pageCount) + déplacement vers
@@ -121,7 +121,7 @@ export function runCaptured(bin: string, args: readonly string[], opts: RunOpts 
 export interface EngineCompileRequest {
   /** Répertoire de tâche (contient output.tex). */
   jobDir: string;
-  /** Dossier de style (notebook.sty), monté en lecture seule. */
+  /** Dossier de style (template.latex + template-style.sty), monté en lecture seule. */
   styleDir: string;
   /** Chemin absolu du fichier .tex à compiler (dans jobDir). */
   texFile: string;
@@ -521,10 +521,17 @@ async function prepareAssets(job: RenderJob, env: WorkerEnv, jobDir: string): Pr
 /* ------------------------------------------------------------------ */
 
 function buildPandocArgs(job: RenderJob, env: WorkerEnv, jobDir: string, inputPath: string): string[] {
-  // Ordre d'application §6 : table, admonition, assets, codealias, safety EN DERNIER.
-  const filters = ["table.lua", "admonition.lua", "assets.lua", "codealias.lua", "safety.lua"].map(
-    (f) => `--lua-filter=${path.join(env.filtersDir, f)}`,
-  );
+  // Ordre d'application §6 : table, admonition (syntaxe du contrat),
+  // callouts (syntaxe native du template + codebox + tableaux colorés),
+  // assets, codealias, safety EN DERNIER.
+  const filters = [
+    "table.lua",
+    "admonition.lua",
+    "callouts.lua",
+    "assets.lua",
+    "codealias.lua",
+    "safety.lua",
+  ].map((f) => `--lua-filter=${path.join(env.filtersDir, f)}`);
   const common = [
     "--sandbox",
     "--from=markdown-raw_tex-raw_attribute",
@@ -552,8 +559,11 @@ function buildPandocArgs(job: RenderJob, env: WorkerEnv, jobDir: string, inputPa
     ...common,
     "-t",
     "latex",
-    "-H",
-    path.join(env.styleDir, "header-notebook.tex"),
+    // Template PDF (dépôt Erinnom/pdf-template, repris dans worker/style/) :
+    // charge template-style.sty (résolu via TEXINPUTS/--resource-path) ;
+    // --highlight-style=tango : jeu de couleurs documenté par le template.
+    `--template=${path.join(env.styleDir, "template.latex")}`,
+    "--highlight-style=tango",
     "-o",
     path.join(jobDir, "output.tex"),
     inputPath,
