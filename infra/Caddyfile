@@ -48,9 +48,15 @@
 (proxy) {
 	encode zstd gzip
 	reverse_proxy server:3000 {
-		# Conserver l'IP client pour les rate limits / logs.
-		header_up X-Forwarded-For {remote_host}
-		header_up X-Forwarded-Proto {scheme}
+		# PAS de header_up ici : toute opération d'en-têtes request fait
+		# reconstruire la map par Caddy, qui fusionne alors la clé WS du
+		# client et la clé générée par Caddy lors du downgrade extended
+		# CONNECT (h2/h3 → h1.1) en deux `Sec-WebSocket-Key` — le backend
+		# (ws) les joint et rejette le handshake en 400
+		# (caddyserver/caddy#8297, corrigé sur master seulement, pas dans
+		# v2.11.9). Sans header_up, une seule clé (celle du client) part en
+		# amont et le handshake WS passe. X-Forwarded-For/-Proto/-Host sont
+		# de toute façon posés implicitement par Caddy (mêmes valeurs).
 		# SSE / streaming : pas de mise en tampon.
 		flush_interval -1
 	}

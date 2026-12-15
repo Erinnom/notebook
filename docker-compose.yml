@@ -45,6 +45,12 @@ services:
       # vide, une variable d'env vide n'applique pas le repli Caddyfile.
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
       ACME_EMAIL: ${ACME_EMAIL:-internal}
+      # WebSocket par-dessus HTTP/2 : Chromium négocie h2 (ALPN) puis tente
+      # l'extended CONNECT (RFC 8441) pour /collab ; sans ce GODEBUG, Caddy
+      # rejette le CONNECT (NGHTTP2_PROTOCOL_ERROR) et le WS boucle
+      # ouvert/fermé. Caddy supporte le WS sur h2 mais la stdlib Go n'expose
+      # extended CONNECT que via GODEBUG (caddyserver/caddy#7309).
+      GODEBUG: http2xconnect=1
     depends_on:
       server:
         condition: service_healthy
