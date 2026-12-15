@@ -81,9 +81,11 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 - Pour chaque tâche : répertoire de travail dédié (`worker-tmp/<jobId>/`), écriture de
   l'entrée, exécution pandoc → (PDF : XeLaTeX ; HTML : sortie directe), écriture du
   résultat dans `render-results/`, nettoyage.
-- Filtres Lua embarqués (`worker/filters/table.lua`, `worker/filters/admonition.lua`),
-  `.sty` par défaut embarqué (`worker/style/notebook.sty`), CSS d'aperçu embarqué
-  (`worker/style/preview.css`). Les utilisateurs ne téléversent ni `.sty` ni filtres en v1.
+- Filtres Lua embarqués (`worker/filters/table.lua`, `worker/filters/admonition.lua`,
+  `worker/filters/callouts.lua`…), template PDF embarqué
+  (`worker/style/template.latex` + `worker/style/template-style.sty`, repris du dépôt
+  Erinnom/pdf-template), CSS d'aperçu embarqué (`worker/style/preview.css`). Les
+  utilisateurs ne téléversent ni `.sty` ni filtres en v1.
 - CLI de développement (`npx tsx worker/src/cli.ts <fichier.md>`) : même pipeline
   qu'en tâche, utilisé par la Phase 1 pour les mesures de temps.
 

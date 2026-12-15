@@ -117,9 +117,12 @@ pandoc --sandbox \
   --from=markdown-raw_tex-raw_attribute \
   --lua-filter=<filters>/table.lua \
   --lua-filter=<filters>/admonition.lua \
-  --lua-filter=<filters>/safety.lua \
+  --lua-filter=<filters>/callouts.lua \
   --lua-filter=<filters>/assets.lua \
-  -H <style>/header-notebook.tex \        # injecte \usepackage{notebook} (PDF)
+  --lua-filter=<filters>/codealias.lua \
+  --lua-filter=<filters>/safety.lua \
+  --template=<style>/template.latex \    # squelette PDF (Erinnom/pdf-template)
+  --highlight-style=tango \              # jeu de couleurs du template
   --pdf-engine=xelatex \
   --pdf-engine-opt=-no-shell-escape \
   --resource-path=<jobDir>:<styleDir> \
@@ -141,7 +144,7 @@ pandoc --sandbox \
   n'écrit que dans l'arborescence du programme (répertoire de tâche). Couvre la
   lecture de fichiers via `\input`/`\openin` même si le filtre Lua était contourné.
 - `-no-shell-escape` (déjà via pandoc) + `HOME` et `TMPDIR` pointés vers `TMP_DIR/<jobId>`.
-- `TEXINPUTS` inclut `<styleDir>` et le répertoire de tâche (trouver `notebook.sty`).
+- `TEXINPUTS` inclut `<styleDir>` et le répertoire de tâche (trouver `template-style.sty`).
 - Interaction nulle : `-interaction-mode=nonstopmode` (jamais d'attente clavier).
 
 ### Isolation conteneur (rappel INFRA, voir architecture §6)
@@ -157,14 +160,16 @@ Tous les filtres sont embarqués dans l'image worker (les utilisateurs n'en envo
 | Fichier | Rôle |
 |---------|------|
 | `table.lua` | Restructure les `Table` : largeurs de colonnes bornées, en-têtes stylés, caption ; rend les tableaux lisibles en HTML **et** en LaTeX de façon cohérente. |
-| `admonition.lua` | Transforme les `Div` aux classes `info`, `warning`, `danger`, `tip` (syntaxe `::: {.info} … :::`) en boîtes stylées : `<div class="admonition info">` en HTML, environnement `\notebox{info}` en LaTeX. Toute autre classe de Div est conservée neutre. |
+| `admonition.lua` | Transforme les `Div` aux classes `info`, `warning`, `danger`, `tip` (syntaxe `::: {.info} … :::`) en boîtes stylées : `<div class="admonition info">` en HTML, environnement tcolorbox du template (`\begin{calloutnote}{Note}` etc.) en LaTeX, titre par défaut ou attribut `title="…"`. Alias de la syntaxe du template : `note` ≡ `info`, `important` ≡ `danger`. Toute autre classe de Div est conservée neutre. |
+| `callouts.lua` | Filtre du template PDF (Erinnom/pdf-template, repris tel quel) : syntaxe native `::: note\|tip\|warning\|important` (inerte pour la syntaxe du contrat, déjà traitée par `admonition.lua`), blocs de code sans langage → encadré `codebox`, tableaux re-stylés (en-tête coloré, lignes alternées). |
 | `safety.lua` | (1) Neutralise le HTML brut : supprime/dégrade les `RawBlock`/`RawInline` de format `html`. (2) Filtre les commandes TeX dangereuses **dans les nœuds `Math` et les blocs bruts** : `\input`, `\include`, `\includeonly`, `\openin`, `\openout`, `\write`, `\catcode`, `\csname`, `\endcsname`, `\newcommand`, `\renewcommand`, `\def`, `\let`, `\expandafter`, `\csname`, `\scantokens`… → remplacées par un commentaire ou supprimées (défense en profondeur ; l'isolation reste la protection principale). (3) Bloque les URLs d'images non `asset:` (remplace par un placeholder). |
 | `assets.lua` | Résout `asset:<id>` → chemin local de l'asset copié (PDF : `\includegraphics` ; HTML : `data:` URI inline). Applique la borne de taille par image. |
 | `codealias.lua` | Normalise les aliases courts de langages (`js`, `py`, `rb`, `sh`, `ts`, `yml`, `jsx`) en noms canoniques : pandoc 3.14 paie ~400 ms constants par processus à la résolution de ces aliases (mesure Phase 1) ; la neutralisation conserve la coloration syntaxique. |
 
-Ordre d'application : `table`, `admonition`, `assets`, `codealias`, puis `safety` en dernier (il
+Ordre d'application : `table`, `admonition`, `callouts`, `assets`, `codealias`, puis `safety` en dernier (il
 nettoie ce qui subsiste). Le contrat impose uniquement que `safety` tourne **après** les
-autres.
+autres, et que `admonition` précède `callouts` (la syntaxe du contrat est traitée en
+priorité ; les deux filtrent émettent les mêmes environnements).
 
 ## 7. Mesures de temps (contrat de la Phase 1)
 
@@ -201,7 +206,7 @@ autres.
 | `UPLOADS_DIR` | `/uploads` (ro) | lecture des assets |
 | `RESULTS_DIR` | `/results` (rw) | écriture des rendus |
 | `TMP_DIR` | `/workspace` (tmpfs) | répertoires par tâche |
-| `STYLE_DIR` | `/style` (ro, image) | `notebook.sty`, filtres, `preview.css` |
+| `STYLE_DIR` | `/style` (ro, image) | `template.latex`, `template-style.sty`, filtres, `preview.css` |
 | `WORKER_CONCURRENCY` | `2` | slots BullMQ |
 | `NODE_ENV` | `production` | |
 

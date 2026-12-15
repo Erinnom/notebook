@@ -37,11 +37,12 @@ notebook/
 │   │   ├── table.lua
 │   │   ├── admonition.lua
 │   │   ├── assets.lua
+│   │   ├── callouts.lua          # filtre du template PDF (Erinnom/pdf-template)
 │   │   └── safety.lua
 │   ├── style/
-│   │   ├── notebook.sty          # .sty par défaut (PDF)
-│   │   ├── preview.css           # CSS d'aperçu imitant le .sty (HTML)
-│   │   └── header-notebook.tex   # \usepackage{notebook} injecté par pandoc
+│   │   ├── template.latex        # squelette pandoc PDF (Erinnom/pdf-template)
+│   │   ├── template-style.sty    # style du template (polices, couleurs, encadrés)
+│   │   └── preview.css           # CSS d'aperçu HTML (pas de template HTML en v1)
 │   ├── texmf/
 │   │   └── texmf.cnf             # openin_any=p, openout_any=p
 │   ├── fixtures/                 # documents de référence (tests + Phase 1)

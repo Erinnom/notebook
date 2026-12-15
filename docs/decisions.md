@@ -179,3 +179,16 @@ rendu, au-delà → placeholders). Le PDF intègre naturally les images via LaTe
 4. Filtre Lua `safety.lua` sur les commandes TeX dangereuses dans les nœuds `Math`
    et blocs bruts (défense en profondeur).
 Chaque couche est testée offensivement par SECURITE (phase 4).
+### D13 — Template PDF : dépôt Erinnom/pdf-template (révision figée)
+L'export PDF utilise le template pandoc du dépôt public
+`Erinnom/pdf-template` (`template.latex` + `template-style.sty` + `callouts.lua`),
+repris tel quel dans `worker/style/` et `worker/filters/` avec en-tête de provenance
+et commit épinglé `df035dec` (2026-12-01, « Fix compilation errors for TeX Live
+2026+ » — compatible avec l'image texlive/texlive du worker ; polices Carlito /
+Latin Modern Mono / TeX Gyre Pagella Math déjà présentes dans cette image).
+Conséquences : la syntaxe d'admonitions du contrat (`.info/.warning/.danger/.tip`)
+est mappée sur les environnements tcolorbox du template par `admonition.lua` ;
+la syntaxe native du template (`note/tip/warning/important`) est acceptée en plus ;
+`--highlight-style=tango` (jeu de couleurs documenté par le template). Le `.sty`
+interne `notebook.sty` est supprimé. Mise à jour future = remplacer les trois
+fichiers vendorés (sha256 consignés dans les en-têtes) + rejouer les tests worker.
