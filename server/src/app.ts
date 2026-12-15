@@ -78,6 +78,11 @@ export async function buildApp(
     max: config.RATE_LIMIT_MAX,
     timeWindow: config.RATE_LIMIT_WINDOW_SEC * 1000,
     keyGenerator: (request) => request.ip,
+    // Les ressources statiques (assets hashés, maxAge 30 jours) ne consomment
+    // pas le quota API : sinon une charge de pages/lourde peut épuiser le
+    // budget et servir un 429 sur les modules de la SPA eux-mêmes (observé en
+    // Phase 3 sur le worker pdfjs-dist en E2E navigateur).
+    allowList: (request) => request.url.startsWith("/assets/"),
     addHeaders: {
       "x-ratelimit-limit": true,
       "x-ratelimit-remaining": true,
