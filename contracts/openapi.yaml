@@ -11,6 +11,21 @@ info:
 
     Toutes les réponses d'erreur utilisent le schéma `Error`. Les identifiants sont
     des UUID. Les dates sont ISO 8601 (UTC).
+
+    Convention CSRF (double-submit, figée — décision D3, Phase 3) :
+    - le server pose un cookie `_csrf` (aléatoire, lisible par JS : `httpOnly:false`)
+      et renvoie un jeton dérivé (HMAC avec `CSRF_SECRET`) dans l'en-tête
+      `x-csrf-token` de CHAQUE réponse `/api/*` ;
+    - toute méthode mutante (POST/PATCH/PUT/DELETE) doit renvoyer ce jeton dans
+      l'en-tête de requête `x-csrf-token` (voir le paramètre réutilisable
+      `CsrfToken` ; les GET sont sûrs par nature) ;
+    - la première mutation d'un client neuf peut obtenir 403 (« Missing csrf
+      secret ») : ce 403 porte `Set-Cookie` + `x-csrf-token` ; le client met le
+      jeton en cache et rejoue la mutation UNE SEULE FOIS (convention implémentée
+      par le SPA `web/src/api/client.ts` et modélisée par les tests server) ;
+    - les chemins `/api/s/*` (invités) sont EXEMPTÉS : le jeton de partage dans
+      le chemin est la preuve (aucune cookie, aucun jeton CSRF requis) ;
+    - validité des jetons : illimitée (défaut de `@fastify/csrf-protection`).
 servers:
   - url: /
 tags:
@@ -40,6 +55,18 @@ paths:
                   status: { type: string, example: ok }
                   db: { type: string, example: ok }
                   redis: { type: string, example: ok }
+        "503":
+          description: >-
+            Service dégradé : PostgreSQL ou Redis en échec (sonde utile aux
+            orchestrateurs — extension additive, décision D4).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: degraded }
+                  db: { type: string, example: down }
+                  redis: { type: string, example: down }
 
   # ---------------------------------------------------------------- auth
   /api/auth/register:
@@ -48,6 +75,8 @@ paths:
       operationId: register
       summary: Créer un compte
       security: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -81,6 +110,8 @@ paths:
       operationId: login
       summary: Connexion
       security: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -106,6 +137,8 @@ paths:
       operationId: logout
       summary: Déconnexion (révoque la session courante)
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       responses:
         "204": { description: Déconnecté }
 
@@ -160,6 +193,8 @@ paths:
       operationId: createDocument
       summary: Créer un document
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: false
         content:
@@ -198,6 +233,8 @@ paths:
       operationId: updateDocument
       summary: Renommer (titre)
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -217,10 +254,12 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [documents]
-      operationId: deleteDocument
-      summary: Mettre à la corbeille
+      operationId: updateDocument
+      summary: Renommer (titre)
       security: [{ sessionCookie: [] }]
-      responses:
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
         "204": { description: Supprimé (corbeille) }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -232,8 +271,17 @@ paths:
     post:
       tags: [assets]
       operationId: uploadAsset
-      summary: Téléverser une image (multipart, borné)
+      summary: Téléverser des images (multipart, 1 à 10 fichiers, borné)
+      description: |
+        Le téléversement accepte **1 à 10 fichiers** (champ `file` répétable,
+        data-model §3) ; **tous les fichiers valides sont créés**. La réponse
+        est le **PREMIER Asset créé** (convention actuelle, décision D2) : les
+        autres ne sont pas retournés (ils restent récupérables par id). Le SPA
+        (`web/`) n'envoie qu'un fichier à la fois ; cette convention ne sert
+        qu'aux clients multipart directs.
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -245,10 +293,12 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: "PNG/JPEG/GIF/WebP ≤ 5 MiB ; type vérifié par magic bytes"
+                  description: "PNG/JPEG/GIF/WebP ≤ 5 MiB ; type vérifié par magic bytes ; champ répétable (1 à 10 fichiers)"
       responses:
         "201":
-          description: Asset enregistré
+          description: >-
+            Asset enregistré — le PREMIER des fichiers créés (voir la
+            description de l'opération, décision D2).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Asset" }
@@ -306,6 +356,8 @@ paths:
       operationId: createShare
       summary: Créer un lien de partage (jeton retourné une seule fois)
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -347,6 +399,8 @@ paths:
       operationId: revokeShare
       summary: Révoquer un lien (coupure immédiate des connexions WS)
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       responses:
         "204": { description: Révoqué }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -360,7 +414,13 @@ paths:
       tags: [render]
       operationId: renderDocument
       summary: Lancer un rendu (aperçu HTML rapide ou PDF fidèle)
+      description: |
+        Le front police ensuite `GET …/renders/{jobId}` : 200 ms (plafond 40
+        essais) pour l'aperçu rapide, 1 s (plafond 120) pour le PDF — voir
+        `contracts/render-job.md` §10 (décision D7).
       security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
       requestBody:
         required: true
         content:
@@ -395,6 +455,46 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RenderStatus" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/documents/{id}/renders/{jobId}/result:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [render]
+      operationId: renderResult
+      summary: Résultat d'une tâche de rendu terminée (référencé par `RenderStatus.resultUrl`)
+      description: |
+        Sert le fichier produit par le worker (HTML autonome ou PDF). Garde
+        « nom nu » : `result_path` ne peut contenir ni `/` ni `..` ni `.`
+        (sinon 404 — aucune structure de répertoires fuguée) ; le server joint
+        lui-même `RESULTS_DIR`. Tâche inconnue, rattachée à un autre document
+        ou résultat absent → 404 ; tâche existante pas encore terminée → 409.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: >-
+            Résultat du rendu — `Content-Type: text/html; charset=utf-8`
+            (format html) ou `application/pdf` (format pdf) ;
+            `Cache-Control: private, no-store`.
+          content:
+            text/html:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "404":
+          description: Tâche introuvable, d'un autre document, résultat absent ou nom de fichier invalide
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Tâche existante mais pas encore terminée (queued/running) — réessayer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/documents/{id}/export.pdf:
     parameters:
@@ -490,6 +590,45 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "410": { $ref: "#/components/responses/Gone" }
 
+  /api/s/{token}/renders/{jobId}/result:
+    parameters:
+      - $ref: "#/components/parameters/ShareToken"
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [guest]
+      operationId: guestRenderResult
+      summary: Résultat d'une tâche de rendu terminée (invité)
+      description: |
+        Variante invité de `renderResult` (mêmes gardes « nom nu », mêmes
+        sémantiques 404/409). Le jeton de partage dans le chemin est la preuve :
+        aucune cookie, aucun CSRF (chemin `/api/s/*` exempté — décision D3).
+      security: []
+      responses:
+        "200":
+          description: >-
+            Résultat du rendu — `Content-Type: text/html; charset=utf-8`
+            (format html) ou `application/pdf` (format pdf) ;
+            `Cache-Control: private, no-store`.
+          content:
+            text/html:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "404":
+          description: Tâche introuvable, d'un autre document, résultat absent ou nom de fichier invalide
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Tâche existante mais pas encore terminée (queued/running) — réessayer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410": { $ref: "#/components/responses/Gone" }
+
 components:
   parameters:
     DocId:
@@ -503,6 +642,17 @@ components:
       required: true
       schema: { type: string, minLength: 43, maxLength: 43 }
       description: Jeton base64url (43 caractères) issu d'un lien de partage
+    CsrfToken:
+      name: x-csrf-token
+      in: header
+      required: false
+      schema: { type: string }
+      description: >-
+        Jeton CSRF double-submit (décision D3) : reçu dans l'en-tête
+        `x-csrf-token` d'une réponse `/api/*` (et dans le cookie `_csrf`,
+        lisible par JS). À renvoyer sur chaque méthode mutante. `required:false`
+        car la première mutation d'un client neuf peut obtenir 403 (ce 403
+        apporte `Set-Cookie` + jeton → retry unique). Exempté sous `/api/s/*`.
 
   securitySchemes:
     sessionCookie:

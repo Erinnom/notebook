@@ -206,3 +206,25 @@ autres.
 | `NODE_ENV` | `production` | |
 
 Aucun `DATABASE_URL`, aucun cookie/secret applicatif n'est visible par le worker.
+Les limites d'exécution (`limits` du payload, §2) sont posées par le server à
+l'enqueue : le worker ne les lit pas dans son environnement (décision D7 côté
+compose — les variables `RENDER_*` du service worker ont été retirées).
+
+## 10. Polling du statut côté client (front ↔ server — figé Phase 3, décision D7)
+
+Le front n'est pas maillon de ce contrat (il ne parle qu'au server REST), mais
+la convention de polling qui alimente ce pipeline est figée ici pour cohérence :
+
+- **Aperçu rapide (HTML)** : `GET /api/documents/{id}/renders/{jobId}` (ou
+  `/api/s/{token}/…`) toutes les **200 ms**, plafonné à **40 essais** (~8 s) ;
+  au-delà → erreur « Rendu trop long ». Les jobs HTML sont courts (pandoc
+  ~110–150 ms) : l'aperçu doit réagir vite (cible perçue < 300 ms hors debounce).
+- **Aperçu fidèle (PDF)** : polling toutes les **1 s**, plafonné à **120 essais**
+  (~2 min) ; au-delà → erreur « Compilation trop longue ».
+- Chaque frappe annule le cycle précédent (AbortController) et un hash identique
+  déjà rendu avec succès n'est pas re-soumis (dédup `sourceHash`, §2) : le
+  polling ne redemande jamais un rendu déjà en file (`reused:true`).
+- Implémentation : `web/src/preview/useRender.ts` (choix volontaire du front,
+  validé par l'orchestrateur en Phase 3). Amélioration ultérieure triviale :
+  push `render:done` par message stateless Hocuspocus (prévu au contrat WS sans
+  rupture) — le polling disparaîtrait alors.

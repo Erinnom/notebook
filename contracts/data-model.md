@@ -143,6 +143,11 @@ ALTER TABLE documents
 
 - Upload `multipart` borné (5 MiB/fichier, 10 fichiers/réquête) ; type vérifié par
   **signature binaire** (magic bytes), pas seulement le `Content-Type` déclaré.
+- Réponse API (décision D2, figée Phase 3) : le téléversement accepte 1 à 10
+  fichiers, **tous créés**, mais la réponse est le **PREMIER Asset créé**
+  (convention actuelle du server, `openapi.yaml` operationId `uploadAsset`).
+  Les autres assets restent récupérables par id. Le SPA n'envoie qu'un fichier
+  à la fois — la convention ne concerne que les clients multipart directs.
 - `storage_path` déterministe : `uploads/<document_id>/<asset_id>.<ext>` — aucune
   part du nom d'origine dans le chemin (prévient la traversée de répertoire).
 - Références dans le markdown : `![alt](asset:<asset_id>)` (schéma personnalisé résolu

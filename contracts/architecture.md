@@ -28,8 +28,8 @@ export PDF stylé, liens de partage invités. Monorepo unique, cinq services Doc
        ▼    ▼             ▼                   ▼        ▼
    PostgreSQL         PostgreSQL          Redis    volumes:
    (données,          (yjs_state via      (BullMQ  uploads (ro),
-   sessions,           Hocuspocus DB      + rate   render-results
-   partages)           extension)         limit)   (rw worker, ro server)
+   sessions,           hooks Hocuspocus   + rate   render-results
+   partages)           onStoreDocument)   limit)   (rw worker, ro server)
 ```
 
 ### Services (docker compose)
@@ -64,10 +64,12 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
   session, CSRF, rate limiting, upload d'images, distribution de la SPA (`@fastify/static`,
   fallback `index.html` pour le routage client).
 - **Hocuspocus 4** (mode attaché, crossws) : synchronisation Yjs temps réel sur `/collab`,
-  Awareness (curseurs), persistance `yjs_state` via `@hocuspocus/extension-database`
-  (fetch/store sur PostgreSQL), `connection.readOnly` natif pour les partages lecture,
-  `beforeHandleMessage`/`onTokenSync` pour expiration/révocation à chaud (voir
-  `contracts/websocket-protocol.md`).
+  Awareness (curseurs), persistance `yjs_state` via les hooks de premier niveau
+  `onLoadDocument` (`applyUpdateV2`) / `onStoreDocument` (`encodeStateAsUpdateV2` +
+  `getText` pour `content_md`) sur PostgreSQL — l'extension `@hocuspocus/extension-database`
+  décode en V1 et est écartée (server/REPORT-phase2.md D6) ; `connection.readOnly` natif
+  pour les partages lecture, `beforeHandleMessage`/`onTokenSync` pour
+  expiration/révocation à chaud (voir `contracts/websocket-protocol.md`).
 - **Producteur BullMQ** : met en file les tâches de rendu (`contracts/render-job.md`).
   Le server n'exécute jamais pandoc lui-même.
 - **Lecteur des résultats** : lit `render-results/<jobId>.{pdf,html}` après achèvement
@@ -95,7 +97,9 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 - Aperçu « rapide » : requête debouncée (~250 ms) → API → HTML assaini affiché dans une
   iframe à CSP stricte ; le CSS `preview.css` imite le rendu du `.sty`.
 - Aperçu « fidèle » : après 2 s d'inactivité, requête de compilation PDF ; polling du
-  statut ; affichage via `pdfjs-dist` dans une seconde iframe.
+  statut (1 s, plafond 120 — `contracts/render-job.md` §10) ; affichage via `pdfjs-dist`
+  rendu en **canvas** dans un conteneur piloté impérativement (pas de seconde iframe —
+  cf. §3.3 et web/REPORT-phase2.md).
 - Écrans : inscription/connexion, liste de documents, édition, gestion des partages
   (création/révocation lien, rôle, expiration), page publique `/s/<token>` pour invités.
 
@@ -138,16 +142,19 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 3. Le server enregistre la tâche sur la file `render` (priorité 1) ou, selon la
    mesure Phase 1, la traite en direct (décision D6).
 4. Le worker exécute `pandoc -t html` + filtres Lua, écrit `render-results/<jobId>.html`.
-5. Le server lit le fichier, l'assainit (`sanitize-html`, allowlist stricte) et le renvoie.
-6. Le front l'injecte dans l'iframe d'aperçu avec le CSS `preview.css`.
+5. Le server sert le fichier tel quel (`GET …/renders/{jobId}/result`) : l'assainissement
+   vient des filtres Lua du worker + de l'iframe sandboxée à CSP stricte côté front
+   (décision D11) ; le front l'injecte dans l'iframe d'aperçu avec le CSS `preview.css`.
 
 ### 3.3 Aperçu fidèle (cible < 5 s pour 10 pages)
 
 1. 2 s d'inactivité → `POST /api/documents/{id}/render {format:"pdf"}` → `{jobId}`.
 2. Worker : pandoc → LaTeX (filtres Lua) → XeLaTeX (`-no-shell-escape`,
    `openin_any=p`, `openout_any=p`) → `render-results/<jobId>.pdf`.
-3. Le front police `GET /api/documents/{id}/renders/{jobId}` (~1 s) tant que
-   `status=queued|running`, affiche le PDF via pdfjs-dist quand `status=done`.
+3. Le front police `GET /api/documents/{id}/renders/{jobId}` (1 s, plafond 120
+   essais — `contracts/render-job.md` §10) tant que `status=queued|running`, puis
+   affiche le PDF via `pdfjs-dist` rendu en canvas quand `status=done`
+   (résultat servi par `GET …/renders/{jobId}/result`).
 4. Le server valide le PDF (taille, signature `%PDF`) et peut le conserver
    (`documents.latest_pdf_job_id`) pour le téléchargement.
 
