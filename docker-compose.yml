@@ -1,20 +1,25 @@
 # ===========================================================================
-# Notebook — topologie Docker Compose (OSSATURE Phase 0)
+# Notebook — topologie Docker Compose (Phase 2 INFRA, final).
 #
-# Ce fichier documente la topologie cible. Il sera finalisé par INFRA en
-# Phase 2 (digests d'images épinglés, secrets, options de durcissement,
-# sauvegardes). La commande visée :  docker compose up --build
+# Commande visée : docker compose up --build   (depuis un dépôt vierge).
+# Runtime testé : podman rootless via DOCKER_HOST (voir infra/README.md).
 #
-# Réseaux :
-#   frontend : caddy <-> server            (proxy HTTP/WS)
+# Réseaux (contracts/architecture.md §6) :
+#   frontend : caddy <-> server            (proxy HTTP/WS, sortie possible)
 #   backend  : server <-> db, server <-> redis
 #   render   : worker <-> redis            (interne, SANS sortie Internet)
 #
 # Volumes :
-#   db-data, redis-data                    (persistance)
-#   uploads        server:rw  worker:ro    (images téléversées)
-#   render-results worker:rw  server:ro    (PDF/HTML produits)
-#   worker-tmp     tmpfs, par tâche        (espace de travail du worker)
+#   db-data, redis-data                   (persistance)
+#   uploads        server:rw  worker:ro   (images téléversées)
+#   render-results worker:rw  server:ro   (PDF/HTML produits)
+#   fontconfig-cache worker:rw            (cache police persistant ;
+#                                          sans lui ~+4,5 s au premier rendu,
+#                                          worker/REPORT-phase1.md §3.7)
+#   caddy-data, caddy-config              (état TLS / configuration Caddy)
+#
+# Images épinglées par digest (index multi-arch) ; les Dockerfiles
+# server.Dockerfile / worker.Dockerfile épinglent aussi leurs bases.
 # ===========================================================================
 
 name: notebook
@@ -22,7 +27,7 @@ name: notebook
 services:
   # ----------------------------------------------------------------- Caddy
   caddy:
-    image: caddy:2.11.9-alpine
+    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     ports:
       - "80:80"
@@ -32,16 +37,23 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
-      TLS_MODE: ${TLS_MODE:-internal}
-      ACME_EMAIL: ${ACME_EMAIL:-}
+      # Adresse du site (défaut : localhost, TLS interne auto-signé).
+      # En prod : votre domaine + ACME_EMAIL renseigné (Let's Encrypt).
+      # Sentinel « internal » : Caddy n'accepte pas `tls` avec un argument
+      # vide, une variable d'env vide n'applique pas le repli Caddyfile.
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-internal}
     depends_on:
-      - server
+      server:
+        condition: service_healthy
     networks:
       - frontend
 
   # ---------------------------------------------------------------- Server
-  # Fastify (API + SPA statique) ET Hocuspocus (WS /collab) — même process.
+  # Fastify (API + SPA statique) ET Hocuspocus (WS /collab) — même process
+  # (contracts/architecture.md §1). Parité d'env confirmée par BACKEND
+  # (server/REPORT-phase2.md D7) : toute variable ci-dessous est lue par
+  # server/src/config.ts.
   server:
     build:
       context: .
@@ -67,6 +79,7 @@ services:
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
       UPLOADS_DIR: /uploads
       RESULTS_DIR: /results
+      # STATIC_DIR est fourni par infra/server.Dockerfile (ENV /app/public).
     volumes:
       - uploads:/uploads
       - render-results:/results:ro
@@ -80,8 +93,12 @@ services:
       - backend
 
   # ---------------------------------------------------------------- Worker
-  # Rendu pandoc + filtres Lua + XeLaTeX. Isolé : non-root, FS ro, sans réseau
-  # sortant, ni base ni secrets. Durcissement détaillé ci-dessous (INFRA affine).
+  # Rendu pandoc + filtres Lua + XeLaTeX (contracts/architecture.md §6).
+  # Isolé : non-root uid 10001 (image), FS read_only, tmpfs /workspace,
+  # cap_drop ALL, no-new-privileges, réseau interne SANS sortie Internet.
+  # Ni PostgreSQL, ni secrets applicatifs : uniquement la file (Redis) et
+  # les mounts. Les limites de rendu sont portées par le payload du job
+  # (posées par le server à l'enqueue), pas par l'env worker (D7).
   worker:
     build:
       context: .
@@ -89,25 +106,21 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /workspace:size=512m
+      - /workspace:size=512m,mode=1777
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     environment:
       NODE_ENV: production
-      REDIS_URL: redis://redis:6379
-      UPLOADS_DIR: /uploads
-      RESULTS_DIR: /results
-      TMP_DIR: /workspace
-      STYLE_DIR: /style
+      REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
-      RENDER_TIMEOUT_MS: ${RENDER_TIMEOUT_MS:-120000}
-      RENDER_MAX_INPUT_BYTES: ${RENDER_MAX_INPUT_BYTES:-2097152}
-      RENDER_MAX_OUTPUT_BYTES: ${RENDER_MAX_OUTPUT_BYTES:-67108864}
-      RENDER_MAX_PAGES: ${RENDER_MAX_PAGES:-400}
+      # Le reste (STYLE_DIR/FILTERS_DIR/TEXMF_WORKER_CNF, LATEX_ENGINE=binary,
+      # XDG_CACHE_HOME, UPLOADS_DIR/RESULTS_DIR/TMP_DIR) vient des ENV de
+      # infra/worker.Dockerfile, alignés sur worker/src/env.ts.
     volumes:
       - uploads:/uploads:ro
       - render-results:/results
+      - fontconfig-cache:/var/cache/fontconfig
     deploy:
       resources:
         limits:
@@ -122,12 +135,14 @@ services:
 
   # ---------------------------------------------------------------- Postgres
   db:
-    image: postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-notebook}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
       POSTGRES_DB: ${POSTGRES_DB:-notebook}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
@@ -140,12 +155,14 @@ services:
 
   # ---------------------------------------------------------------- Redis
   redis:
-    image: redis:8-alpine
+    image: docker.io/library/redis:8-alpine@sha256:784c64a831a6005c2f37c2a3442beb9713360aa91f4c8c89e85af2a0e8428c1d
     restart: unless-stopped
     command: >
       redis-server
       --appendonly yes
       ${REDIS_PASSWORD:+--requirepass ${REDIS_PASSWORD}}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -173,3 +190,4 @@ volumes:
   caddy-config:
   uploads:
   render-results:
+  fontconfig-cache:

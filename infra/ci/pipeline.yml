@@ -1,0 +1,145 @@
+# ===========================================================================
+# pipeline.yml — CI Notebook (Phase 2 INFRA).
+#
+# Étapes :
+#   1. checks   : typecheck + tests des trois workspaces (Postgres/Redis en
+#                 services GitHub Actions).
+#   2. build    : construction des deux images (server multi-stage, worker).
+#   3. smoke    : docker compose up --wait + parcours E2E réel
+#                 (register → document → rendu HTML puis PDF → artefacts).
+#
+# Runtime : runner Ubuntu avec Docker (le compose est identique en podman ;
+# seul DOCKER_HOST change, transparent pour GitHub Actions).
+# ===========================================================================
+name: pipeline
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  checks:
+    name: checks (typecheck + tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: docker.io/library/postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+        env:
+          POSTGRES_USER: notebook
+          POSTGRES_PASSWORD: dev
+          POSTGRES_DB: notebook
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U notebook -d notebook"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: docker.io/library/redis:8-alpine@sha256:784c64a831a6005c2f37c2a3442beb9713360aa91f4c8c89e85af2a0e8428c1d
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://notebook:dev@localhost:5432/notebook
+      TEST_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # D8 (server/REPORT-phase2.md) : pas de tsconfig racine, typecheck par
+      # workspace en attendant le tsconfig.json racine avec project references.
+      - name: typecheck (server)
+        run: npx tsc -b server
+      - name: typecheck (web)
+        run: npx tsc -b web
+      - name: typecheck (worker)
+        run: npx tsc -b worker
+      - name: tests (server)
+        run: npm test --workspace @notebook/server
+      - name: tests (web)
+        run: npm test --workspace @notebook/web
+
+  build:
+    name: build (images)
+    runs-on: ubuntu-latest
+    needs: checks
+    steps:
+      - uses: actions/checkout@v4
+      - name: build server image
+        run: docker build -f infra/server.Dockerfile -t notebook-server:ci .
+      - name: build worker image
+        run: docker build -f infra/worker.Dockerfile -t notebook-worker:ci .
+
+  smoke:
+    name: smoke (compose + rendu E2E)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose up (build + healthchecks)
+        run: |
+          docker compose up -d --build --wait
+          docker compose ps
+      - name: E2E rendu (HTML puis PDF) via l'API
+        run: |
+          # Convention CSRF (server/REPORT-phase2.md D3) : la première
+          # mutation d'un client neuf tombe en 403 mais renvoie Set-Cookie +
+          # x-csrf-token ; un retry unique passe. api() le modélise.
+          BASE=http://localhost
+          csrf_token() {
+            curl -s -b /tmp/cj -c /tmp/cj -D - -o /dev/null "$BASE/api/health" \
+              | tr -d '\r' | awk 'tolower($1)=="x-csrf-token:" {print $2}'
+          }
+          api() { # api METHOD PATH [BODY] — retourne le corps, gere le retry CSRF
+            local m="$1" p="$2" b="${3:-}" tok out code
+            local -a args
+            args=(-s -w '\n%{http_code}' -b /tmp/cj -c /tmp/cj -X "$m"
+                  -H "content-type: application/json")
+            [ -n "$b" ] && args+=(-d "$b")
+            args+=(-H "x-csrf-token: $(csrf_token)")
+            out=$(curl "${args[@]}" "$BASE$p")
+            code="${out##*$'\n'}"
+            if [ "$code" = "403" ]; then
+              args[${#args[@]}-1]="x-csrf-token: $(csrf_token)"
+              out=$(curl "${args[@]}" "$BASE$p")
+            fi
+            printf '%s' "${out%$'\n'*}"
+          }
+          json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const o=JSON.parse(s);console.log(o[process.argv[1]]??"")}catch{console.log("")}})' "$1"; }
+
+          # Health d'abord (déjà chaud côté cookie).
+          curl -sf "$BASE/api/health" | grep -q '"status":"ok"' || { echo "health KO"; exit 1; }
+
+          # 1. Enregistrement (première mutation : 403 puis retry automatique).
+          api POST /api/auth/register '{"email":"ci@example.org","pseudo":"ci","password":"Ci-Test-1234"}' \
+            | json email | grep -q . || { echo "register KO"; exit 1; }
+
+          # 2. Création d'un document.
+          DOC=$(api POST /api/documents '{"title":"CI smoke","markdown":"# CI\n\nRendu de fumée."}')
+          ID=$(printf '%s' "$DOC" | json id)
+          [ -n "$ID" ] || { echo "createDocument KO : $DOC"; exit 1; }
+
+          # 3. Rendus HTML puis PDF ; polling du jobId (plafond 90 s).
+          MD='# CI\n\nRendu de fumée.\n\n## Section\n\n- un\n- deux\n'
+          for FMT in html pdf; do
+            JOB=$(api POST "/api/documents/$ID/render" "{\"format\":\"$FMT\",\"markdown\":\"$MD\"}" | json jobId)
+            [ -n "$JOB" ] || { echo "render $FMT KO"; exit 1; }
+            S=""
+            for i in $(seq 1 90); do
+              S=$(api GET "/api/documents/$ID/renders/$JOB" | json status)
+              [ "$S" = "done" ] || [ "$S" = "failed" ] && break
+              sleep 1
+            done
+            echo "rendu $FMT : statut final = ${S:-inconnu}"
+            [ "$S" = "done" ] || exit 1
+          done
+
+          # 4. export.pdf : le dernier PDF compilé doit se télécharger.
+          curl -sf -b /tmp/cj -o /tmp/ci-smoke.pdf "$BASE/api/documents/$ID/export.pdf" \
+            && head -c 4 /tmp/ci-smoke.pdf | grep -q "%PDF" && echo "export.pdf OK (%PDF)"
+      - name: logs en cas d'échec
+        if: failure()
+        run: docker compose logs --tail=100

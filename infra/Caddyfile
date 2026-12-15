@@ -1,12 +1,20 @@
 # ===========================================================================
-# Caddyfile — OSSATURE (Phase 0). INFRA finalise en Phase 2.
+# Caddyfile — Notebook (Phase 2 INFRA, final).
 #
-# Le process `server` sert LA SPA (statique) ET l'API : Caddy ne fait donc que
-# termination TLS, en-têtes de sécurité et reverse proxy vers server:3000.
+# Le process `server` sert LA SPA (statique) ET l'API ET le WS /collab :
+# Caddy ne fait que termination TLS, en-têtes de sécurité et reverse proxy
+# vers server:3000.
 #
-# Dev  : `tls internal` (auto-signé) suffit, aucun domaine requis.
-# Prod : remplacer `tls internal` par le mode ACME (domaine public + port 80
-#        joignable) — voir commentaire en bas.
+# TLS :
+#   - ACME_EMAIL absent ou « internal » (défaut compose) → certificat
+#     auto-signé, suffisant en dev (localhost) sans domaine.
+#   - ACME_EMAIL = adresse       → formulaire ACME Let's Encrypt (domaine
+#     public + ports 80/443 joignables).
+# Les trois formes sont validées par `caddy validate` (2026-12-15). NB :
+# une variable d'env vide ne déclenche PAS le repli Caddyfile, d'où la
+# sentinel « internal » fournie par docker-compose.yml.
+#
+# Site address : SITE_ADDRESS (défaut localhost).
 # ===========================================================================
 
 {
@@ -20,34 +28,31 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		# CSP de la SPA. L'aperçu HTML (iframe sandboxée) porte SA PROPRE CSP
-		# (posée par le server sur la réponse de rendu) — ne pas la mélanger ici.
-		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		# CSP de la SPA (web/REPORT-phase2.md) :
+		# - aperçu rapide : iframe sandbox="" en srcdoc, CSP propre posée par
+		#   le contenu lui-même (frame-src 'self' la couvre) ;
+		# - aperçu fidèle : pdfjs-dist sur canvas, worker possibilitynel en
+		#   blob: → worker-src 'self' blob: ;
+		# - /collab : WebSocket même origine (le proxy passe le upgrade).
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 		-Server
 	}
 }
 
-# Adresse du site. En dev : localhost. En prod : votre domaine (PUBLIC_URL).
 {$SITE_ADDRESS:localhost} {
-	tls internal
+	tls {$ACME_EMAIL:internal}
 
 	import secure_headers
 
-	# WebSocket /collab et /api/* : tout est proxifié vers le server (même process).
+	encode zstd gzip
+
+	# WebSocket /collab et /api/* : tout est proxifié vers le server (même
+	# process, upgrade géré nativement par reverse_proxy).
 	reverse_proxy server:3000 {
-		# Conserver l'IP client pour les rate limits / logs
+		# Conserver l'IP client pour les rate limits / logs.
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
+		# SSE / streaming : pas de mise en tampon.
+		flush_interval -1
 	}
 }
-
-# --- Production (ACME) -------------------------------------------------------
-# Remplacer le bloc `tls internal` par :
-#
-#   votre-domaine.example.org {
-#       tls {
-#           # Let's Encrypt ; l'email peut venir d'une variable d'env
-#       }
-#       import secure_headers
-#       reverse_proxy server:3000
-#   }
