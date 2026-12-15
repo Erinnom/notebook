@@ -8,7 +8,8 @@
   "workspaces": [
     "web",
     "server",
-    "worker"
+    "worker",
+    "e2e"
   ],
   "engines": {
     "node": ">=26"

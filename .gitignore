@@ -30,6 +30,8 @@ redisdata/
 # Test / couverture
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
 
 # Éditeurs / OS
 .vscode/

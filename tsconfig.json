@@ -4,6 +4,7 @@
   "references": [
     { "path": "./server/tsconfig.test.json" },
     { "path": "./web/tsconfig.json" },
-    { "path": "./worker/tsconfig.json" }
+    { "path": "./worker/tsconfig.json" },
+    { "path": "./e2e/tsconfig.json" }
   ]
 }
