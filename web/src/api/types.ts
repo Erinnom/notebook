@@ -1,0 +1,140 @@
+/**
+ * Types REST — miroir manuel de `contracts/openapi.yaml` (v0.1.0).
+ *
+ * Choix : types écrits à la main plutôt que générés (openapi-typescript /
+ * orval). Motivation : surface small (~15 opérations), besoin d'un contrôle
+ * fin sur les erreurs typées (`ApiError`) et le CSRF double-submit, et
+ * évite une étape de codegen dans la chaîne de build. Toute modification du
+ * contrat impose de retoucher ce fichier (dette assumée, voir REPORT).
+ */
+
+/** GET /api/health */
+export interface HealthResponse {
+  status: string;
+  db?: string;
+  redis?: string;
+}
+
+/** components/schemas/User */
+export interface User {
+  id: string;
+  email: string;
+  pseudo: string;
+  createdAt?: string;
+}
+
+/** components/schemas/DocumentMeta */
+export interface DocumentMeta {
+  id: string;
+  title: string;
+  updatedAt: string;
+  ownerPseudo?: string;
+}
+
+/** components/schemas/Document (DocumentMeta + champs détaillés) */
+export interface Document extends DocumentMeta {
+  ownerId?: string;
+  shareCount?: number;
+  latestPdfJobId?: string | null;
+}
+
+/** Réponse paginée GET /api/documents */
+export interface DocumentList {
+  items: DocumentMeta[];
+  nextCursor?: string;
+}
+
+/** components/schemas/Asset */
+export interface Asset {
+  id: string;
+  filename: string;
+  mime: string;
+  byteSize: number;
+  url?: string;
+  markdownRef?: string;
+}
+
+/** Rôle d'un partage (components/schemas/Share.role) */
+export type ShareRole = 'read' | 'write';
+
+/** components/schemas/Share */
+export interface Share {
+  id: string;
+  documentId: string;
+  role: ShareRole;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+  lastUsedAt?: string | null;
+}
+
+/** POST /api/documents/{id}/shares — le jeton n'est retourné qu'ici. */
+export interface ShareCreated extends Share {
+  token?: string;
+  url?: string;
+}
+
+/** Corps de POST /api/documents/{id}/shares */
+export interface CreateShareRequest {
+  role: ShareRole;
+  /** Absent/null = pas d'expiration. ISO 8601. */
+  expiresAt?: string | null;
+}
+
+/** Format de rendu (components/schemas/RenderRequest.format) */
+export type RenderFormat = 'html' | 'pdf';
+
+/** components/schemas/RenderRequest */
+export interface RenderRequest {
+  format: RenderFormat;
+  /** Source markdown courante (telle que détenue par le client/Yjs), ≤ 2 MiB. */
+  markdown: string;
+  /** Pseudo invité (tracé dans les métriques, optionnel). */
+  pseudo?: string;
+}
+
+/** Statuts d'une tâche (components/schemas/RenderStatus.status) */
+export type RenderJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+/** components/schemas/RenderAccepted (réponse 202) */
+export interface RenderAccepted {
+  jobId: string;
+  status: 'queued' | 'running';
+  /** true si une tâche identique (même sourceHash) était déjà en file. */
+  reused: boolean;
+}
+
+/** components/schemas/RenderStatus.timingsMs */
+export interface RenderTimings {
+  pandoc?: number;
+  latex?: number;
+  total?: number;
+}
+
+/** components/schemas/RenderStatus */
+export interface RenderStatus {
+  jobId: string;
+  status: RenderJobStatus;
+  /** "/api/documents/{id}/renders/{jobId}/result" quand done (note contrat : ce chemin n'est pas déclaré dans openapi.yaml — voir REPORT). */
+  resultUrl?: string | null;
+  error?: string | null;
+  timingsMs?: RenderTimings | null;
+  pageCount?: number | null;
+}
+
+/** GET /api/s/{token} — résolution d'un lien de partage (public). */
+export interface ShareResolution {
+  documentId: string;
+  title: string;
+  role: ShareRole;
+  expiresAt?: string | null;
+}
+
+/** components/schemas/Error — enveloppe de toutes les réponses d'erreur. */
+export interface ErrorBody {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
