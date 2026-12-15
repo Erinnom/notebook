@@ -1,83 +1,103 @@
-# Notebook — Markdown collaboratif auto-hébergeable
+# Notebook
 
-> **Projet en Phase 0** : les contrats d'interface sont rédigés (`contracts/`) et
-> **en attente de validation**. Le code applicative arrive en Phase 1/2 par sous-agents.
+Éditeur de documents collaboratif, auto-hébergeable, orienté Markdown.
+Un owner crée un document, partage un lien (lecture ou écriture), les invités
+éditent en temps réel sans compte ; les rendus HTML (aperçu rapide) et PDF
+(aperçu fidèle + export) sont produits par un worker isolé.
 
-Notebook en ligne : édition Markdown multi-utilisateur temps réel (curseurs visibles),
-comptes et documents, partage par lien (invités en lecture/écriture, révocable, avec
-expiration), export PDF stylé par un fichier LaTeX `.sty`, aperçus « rapide » (HTML) et
-« fidèle » (PDF via PDF.js).
-
-## Stack
-
-Front React/Vite/CodeMirror 6/Yjs · collab Hocuspocus · API Node/Fastify ·
-PostgreSQL · Redis + BullMQ · rendu pandoc + filtres Lua + XeLaTeX · Docker Compose + Caddy.
-Versions épinglées : [`docs/decisions.md`](docs/decisions.md).
-
-## Arborescence
+## Architecture
 
 ```
-notebook/
-├── contracts/            # CONTRATS D'INTERFACE (Phase 0) — figurents pour les sous-agents
-│   ├── architecture.md
-│   ├── data-model.md
-│   ├── openapi.yaml
-│   ├── websocket-protocol.md
-│   └── render-job.md
-├── docs/
-│   ├── decisions.md      # ADR + épinglage des versions
-│   └── arborescence.md   # structure cible détaillée
-├── worker/               # RENDU   — pipeline pandoc/Lua/.sty, worker BullMQ, CLI Phase 1
-├── server/               # BACKEND — API Fastify, comptes, docs, partages, Hocuspocus
-├── web/                  # FRONT   — éditeur, collab, aperçus, écrans compte/partage
-├── infra/                # INFRA   — Dockerfiles, compose, réseaux, Caddyfile, sauvegardes, CI
-├── security/             # SECURITE— revue + tests offensifs (ne corrige pas)
-├── docker-compose.yml
-├── .env.example
-└── package.json          # racine npm workspaces
+Navigateur ──HTTP/WS──> Caddy ──> server (Fastify : API + SPA + WS Hocuspocus)
+                                     │            │
+                                     ▼            ▼
+                                 PostgreSQL      Redis (BullMQ + rate-limit)
+                                     │            │
+                                     ▼            ▼
+                              (hooks Hocuspocus)  worker (pandoc + LaTeX, isolé)
 ```
 
-Détail complet : [`docs/arborescence.md`](docs/arborescence.md).
+Quatre conteneurs applicatifs (définis par `docker-compose.yml`) :
 
-## Démarrer (une commande, une fois le code en place)
+| Service | Rôle | Réseau |
+|---------|------|--------|
+| `db` | PostgreSQL 18 : users, sessions, documents, partages, `yjs_state` | interne (+ port publié pour debug) |
+| `redis` | BullMQ (file de rendu) + rate-limit | interne (+ port publié) |
+| `server` | API REST + SPA React servie statiquement + WS `/collab` | `frontend` (Caddy) et `backend` |
+| `worker` | pandoc + engine LaTeX (podman) ; aucune DB, aucun cookie | `backend` |
+
+Détails et justifications : `contracts/architecture.md` ; décisions :
+`docs/decisions.md` ; rapports par phase : `worker/REPORT-phase2.md`,
+`server/REPORT-phase2.md`, `web/REPORT-phase2.md`, `infra/REPORT-phase2.md`,
+`REPORT-phase3.md`.
+
+## Prérequis
+
+- Docker (ou Podman rootless avec `DOCKER_HOST` pointé sur son socket) et le
+  plugin compose ;
+- Node.js ≥ 26 et npm ≥ 11 (pour les tests hors conteneurs) ;
+- pour lancer les rendus PDF en local hors conteneur : podman + une image
+  `docker.io/texlive/texlive:latest` (le worker la détecte au démarrage).
+
+## Démarrage rapide
 
 ```bash
-cp .env.example .env       # puis renseigner les mots de passe / domaines
-docker compose up --build
+# 1. configuration (tous les défauts fonctionnent en local ; ajuster
+#    POSTGRES_PASSWORD et CSRF_SECRET pour exposer l'application)
+cp .env.example .env
+
+# 2. construction + démarrage (build prod servis par le server)
+DOCKER_HOST=unix:///run/user/1000/podman/podman.sock \
+  docker compose up -d --build --wait
+
+# 3. l'application
+#    http://localhost:${HTTP_PORT:-80}   (Caddy publie 80/443 par défaut)
+#    health : curl http://localhost:${HTTP_PORT:-80}/api/health
 ```
 
-- Application : `https://<PUBLIC_URL>` (via Caddy).
-- API : `/api/*` · Collaboration (WS) : `/collab`.
+Ports : `HTTP_PORT` / `HTTPS_PORT` (défauts 80/443 ; sur un hôte rootless dont
+`net.ipv4.ip_unprivileged_port_start=1024`, passer par ex. 8080/8443),
+`POSTGRES_PORT` / `REDIS_PORT` (défauts 5432/6379, exposés pour le debug).
 
-> En Phase 0, `docker compose up` échouera encore (Dockerfiles et code à venir) ; le
-> compose documente la topologie cible.
-
-## Development (hors Docker, une fois les workspaces amorcés)
+## Sauvegardes
 
 ```bash
-npm install                # installe les workspaces web/server/worker
-npm run dev -w server      # API + Hocuspocus sur :3000
-npm run dev -w web         # Vite sur :5173 (proxy /api et /collab vers :3000)
+./infra/backup.sh                              # pg_dump + tar uploads/résultats, rotation
+BACKUP_DIR=/chemin BACKUP_KEEP=30 ./infra/backup.sh
 ```
 
-## Contrats
+Détails : `infra/README.md` et `infra/REPORT-phase2.md`.
 
-Les sous-agents travaillent **d'après les contrats** et ne les modifient pas : ils
-demandent, l'orchestrateur arbitre. Voir [`contracts/`](contracts/).
+## Tests
 
-| Contrat | Fichier |
-|---------|---------|
-| Architecture, services, flux, isolation | `contracts/architecture.md` |
-| Modèle de données (DDL, règles) | `contracts/data-model.md` |
-| API REST (OpenAPI 3.1) | `contracts/openapi.yaml` |
-| Protocole WebSocket `/collab` | `contracts/websocket-protocol.md` |
-| Tâches de rendu (payload/résultat/sécurité) | `contracts/render-job.md` |
-| Décisions + versions épinglées | `docs/decisions.md` |
+Les suites s'exécutent depuis la racine :
 
-## Sécurité (rappel)
+```bash
+npm run typecheck                      # tsc -b sur les 4 workspaces
+npm run test --workspace=worker        # 26 tests (rendu, filtres, benchmarks)
+npm run test --workspace=server        # 34 tests (API + rendu E2E réel + rate-limit)
+npm run test --workspace=web           # 18 tests (vitest + jsdom)
+npm run build                          # web buildé, server/worker compilés (--if-present)
 
-Tout contenu utilisateur est hostile. Le worker de rendu est isolé (non-root, FS lecture
-seule, sans réseau sortant, limites CPU/mém/PID/durée, ni base ni secrets). LaTeX en
-mode restreint, Pandoc `--sandbox` sans `raw_tex`/`raw_attribute`, filtres Lua, HTML
-assaini + CSP stricte, Argon2id, cookies `HttpOnly/Secure/SameSite`, CSRF, jetons de
-partage ≥ 128 bits hachés, WS authentifié + lecture seule imposée côté serveur.
+# E2E navigateur (Playwright, chromium) contre la stack compose :
+docker compose up -d --build --wait
+npx playwright install chromium        # première fois seulement
+PUBLIC_URL=http://localhost npm run test --workspace=e2e   # 7 tests ; adapter le port si HTTP_PORT ≠ 80
+```
+
+L'E2E attend la stack sur `${PUBLIC_URL}` et crée ses propres
+comptes/documents (`alice-<horodatage>@example.test`, préfixe horodaté), sans
+toucher aux données existantes.
+
+## Structure
+
+```
+contracts/     openapi.yaml, render-job.md, data-model.md, architecture.md,
+               websocket-protocol.md
+docs/          decisions.md, arborescence.md
+server/        API Fastify + SPA statique + WS Hocuspocus (src/, test/)
+web/           SPA React (src/, test/)
+worker/        pipeline de rendu pandoc/LaTeX (src/, test/, fixtures/)
+infra/         images, Caddyfile, backup.sh, CI, rapports
+e2e/           parcours utilisateur Playwright (chromium)
+```
