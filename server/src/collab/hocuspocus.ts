@@ -14,7 +14,6 @@
 
 import type { IncomingMessage } from "node:http";
 import type { Server as HttpServer } from "node:http";
-import { Database } from "@hocuspocus/extension-database";
 import { Hocuspocus, type Connection } from "@hocuspocus/server";
 import crossws from "crossws/adapters/node";
 import type { Message, Peer } from "crossws";
@@ -210,27 +209,22 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
   }
 
   /* ---------------------------------------------------------- persistance */
-  const database = new Database({
-    fetch: async ({ documentName }) => {
-      const { rows } = await pool.query<{ yjs_state: Buffer | null }>(
-        "SELECT yjs_state FROM documents WHERE id = $1",
-        [documentName],
-      );
-      const state = rows[0]?.yjs_state;
-      return state && state.length > 0 ? new Uint8Array(state) : null;
-    },
-    store: async ({ documentName, document }) => {
-      // yjs_state source de vérité (V2, compact) ; content_md dérivé — même transaction.
-      const ydoc = document as unknown as Y.Doc;
-      const text = ydoc.get(YTEXT_KEY);
-      const contentMd = text instanceof Y.Text ? text.toString() : "";
-      await storeDocumentState(pool, {
-        documentId: documentName,
-        yjsState: Buffer.from(Y.encodeStateAsUpdateV2(ydoc)),
-        contentMd,
-      });
-    },
-  });
+  /**
+   * Charge `yjs_state` (contrat : `Y.encodeStateAsUpdateV2`) dans un Y.Doc.
+   * `applyUpdateV2` (décodeur V2) est impératif : l'extension standard
+   * `@hocuspocus/extension-database` décode via `applyUpdate` (V1) et vide
+   * silencieusement un état encodé en V2 — d'où des hooks dédiés ici.
+   */
+  async function loadDocumentState(documentName: string, document: Y.Doc): Promise<void> {
+    const { rows } = await pool.query<{ yjs_state: Buffer | null }>(
+      "SELECT yjs_state FROM documents WHERE id = $1",
+      [documentName],
+    );
+    const state = rows[0]?.yjs_state;
+    if (state && state.length > 0) {
+      Y.applyUpdateV2(document, new Uint8Array(state));
+    }
+  }
 
   /* ------------------------------------------------------------ Hocuspocus */
   const hocuspocus = new Hocuspocus<CollabContext>({
@@ -239,10 +233,26 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
     maxUnauthenticatedQueueSize: 2 * 1024 * 1024,
     maxUnauthenticatedQueueMessages: 500,
     maxPendingDocuments: 4,
-    // §7 — debounce de persistance (valeurs du contrat,=posées explicitement).
+    // §7 — debounce de persistance (valeurs du contrat, posées explicitement).
     debounce: 2_000,
     maxDebounce: 10_000,
-    extensions: [database],
+
+    // §7 — persistance : `yjs_state` (V2) source de vérité, `content_md` dérivé.
+    onLoadDocument: async ({ documentName, document }) => {
+      await loadDocumentState(documentName, document as unknown as Y.Doc);
+    },
+    onStoreDocument: async ({ documentName, document }) => {
+      const ydoc = document as unknown as Y.Doc;
+      // `getText` (≠ `get`) : `get(name)` renvoie un AbstractType nu ; `getText`
+      // upgrade vers le vrai Y.Text (contenu lisible).
+      const text = ydoc.getText(YTEXT_KEY);
+      const contentMd = text instanceof Y.Text ? text.toString() : "";
+      await storeDocumentState(pool, {
+        documentId: documentName,
+        yjsState: Buffer.from(Y.encodeStateAsUpdateV2(ydoc)),
+        contentMd,
+      });
+    },
 
     onAuthenticate: async (payload) => {
       try {

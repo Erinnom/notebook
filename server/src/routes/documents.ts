@@ -146,9 +146,10 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
       const file = await readResultFile(deps.config.RESULTS_DIR, done.result_path);
       if (file) {
         return reply
-          .header("Content-Type", "application/pdf")
+          .header("Content-Type", file.contentType)
+          .header("Content-Length", file.body.byteLength)
           .header("Cache-Control", "private, no-store")
-          .send(file);
+          .send(file.body);
       }
     }
 

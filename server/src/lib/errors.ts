@@ -80,11 +80,6 @@ export function registerErrorHandlers(app: FastifyInstance): void {
       error: { code: codeFromStatus(status), message: clientMessage(error) },
     });
   });
-
-  app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
-    if (request.url.startsWith("/api/")) {
-      return reply.status(404).send({ error: { code: "not_found", message: "Introuvable" } });
-    }
-    return reply.status(404).send({ error: { code: "not_found", message: "Introuvable" } });
-  });
+  // Le handler 404 (avec repli SPA) est posé par app.ts — un seul appel à
+  // setNotFoundHandler est autorisé par Fastify.
 }
