@@ -132,7 +132,7 @@ test.describe('parcours utilisateur complet', () => {
     await openDoc(alicePage, state.docId!);
 
     // L'invité rejoint dans un second contexte (aucun cookie de session).
-    const guestContext = await state.aliceContext!.browser().newContext();
+    const guestContext = await state.aliceContext!.browser()!.newContext();
     const guestPage = await guestContext.newPage();
     await guestPage.goto(`/s/${state.writeToken}`);
     await expect(guestPage.getByRole('heading').first()).toBeVisible();
@@ -144,15 +144,17 @@ test.describe('parcours utilisateur complet', () => {
     // Awareness : Alice voit un pair, l'invité aussi.
     await expect(alicePage.getByTestId('peer-count')).toHaveText('1 pair(s)', { timeout: 30_000 });
 
-    // Édition conjointe → convergence Yjs dans les deux sens.
+    // Édition conjointe → convergence Yjs dans les deux sens. La convergence est
+    // vérifiée via l'aperçu rapide de chaque pair : l'iframe rend le document
+    // ENTIER (pas de virtualisation CodeMirror, contrairement au DOM de
+    // l'éditeur). L'éditeur étant bound au Y.Text partagé, si l'aperçu du pair
+    // contient la ligne, le Y.Text a convergé des deux côtés.
+    const alicePreview = alicePage.frameLocator('[data-testid="quick-iframe"]');
+    const guestPreview = guestPage.frameLocator('[data-testid="quick-iframe"]');
     await typeInEditor(alicePage, '\nLIGNE-ALICE convergence.');
-    await expect(guestPage.locator('.nb-editor-host .cm-content')).toContainText('LIGNE-ALICE convergence.', {
-      timeout: 30_000,
-    });
+    await expect(guestPreview.locator('body')).toContainText('LIGNE-ALICE convergence.', { timeout: 30_000 });
     await typeInEditor(guestPage, '\nLIGNE-BOB convergence.');
-    await expect(alicePage.locator('.nb-editor-host .cm-content')).toContainText('LIGNE-BOB convergence.', {
-      timeout: 30_000,
-    });
+    await expect(alicePreview.locator('body')).toContainText('LIGNE-BOB convergence.', { timeout: 30_000 });
 
     await guestPage.close();
     await guestContext.close();
@@ -218,7 +220,7 @@ test.describe('parcours utilisateur complet', () => {
     await expect(tokenBox).toBeVisible();
     state.readToken = new URL((await tokenBox.innerText()).trim(), 'http://x').pathname.split('/').pop()!;
 
-    const guestContext = await alicePage.context().browser().newContext();
+    const guestContext = await alicePage.context().browser()!.newContext();
     const guestPage = await guestContext.newPage();
     await guestPage.goto(`/s/${state.readToken}`);
     await guestPage.fill('#guest-pseudo', 'Rob Lecteur');
@@ -242,7 +244,7 @@ test.describe('parcours utilisateur complet', () => {
     await openDoc(alicePage, state.docId!);
 
     // L'invité (partage écriture) est reconnecté pour la coupure à chaud.
-    const guestContext = await alicePage.context().browser().newContext();
+    const guestContext = await alicePage.context().browser()!.newContext();
     const guestPage = await guestContext.newPage();
     await guestPage.goto(`/s/${state.writeToken}`);
     await guestPage.fill('#guest-pseudo', 'Bob Bis');
