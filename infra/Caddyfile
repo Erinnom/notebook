@@ -10,16 +10,22 @@
 #     auto-signé, suffisant en dev (localhost) sans domaine.
 #   - ACME_EMAIL = adresse       → formulaire ACME Let's Encrypt (domaine
 #     public + ports 80/443 joignables).
-# Les trois formes sont validées par `caddy validate` (2026-12-15). NB :
-# une variable d'env vide ne déclenche PAS le repli Caddyfile, d'où la
-# sentinel « internal » fournie par docker-compose.yml.
+# Les formes sont validées par `caddy validate` (2026-12-15). NB : une
+# variable d'env vide ne déclenche PAS le repli Caddyfile, d'où la sentinel
+# « internal » fournie par docker-compose.yml.
 #
-# Site address : SITE_ADDRESS (défaut localhost).
+# Deux blocs de site (HTTPS + HTTP explicite) : avec `auto_https
+# disable_redirects`, Caddy n'écoute plus du tout sur :80 (issue #3635 :
+# comportement attendu) ; le bloc `http://` sert donc le site en clair sur
+# le port 80 (mappé sur HTTP_PORT), et le bloc TLS sur 443 (HTTPS_PORT).
+# Conséquence assumée : pas de redirection automatique HTTP→HTTPS (elle
+# perdrait un port custom et imposerait 443 au client).
 # ===========================================================================
 
 {
 	# admin local (métriques/config) — pas exposé
 	admin off
+	auto_https disable_redirects
 }
 
 (secure_headers) {
@@ -33,21 +39,14 @@
 		#   le contenu lui-même (frame-src 'self' la couvre) ;
 		# - aperçu fidèle : pdfjs-dist sur canvas, worker possibilitynel en
 		#   blob: → worker-src 'self' blob: ;
-		# - /collab : WebSocket même origine (le proxy passe le upgrade).
+		# - /collab : WebSocket même origine (le proxy passe l'upgrade).
 		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 		-Server
 	}
 }
 
-{$SITE_ADDRESS:localhost} {
-	tls {$ACME_EMAIL:internal}
-
-	import secure_headers
-
+(proxy) {
 	encode zstd gzip
-
-	# WebSocket /collab et /api/* : tout est proxifié vers le server (même
-	# process, upgrade géré nativement par reverse_proxy).
 	reverse_proxy server:3000 {
 		# Conserver l'IP client pour les rate limits / logs.
 		header_up X-Forwarded-For {remote_host}
@@ -55,4 +54,17 @@
 		# SSE / streaming : pas de mise en tampon.
 		flush_interval -1
 	}
+}
+
+# Site HTTPS (TLS interne par défaut, ACME si email).
+{$SITE_ADDRESS:localhost} {
+	tls {$ACME_EMAIL:internal}
+	import secure_headers
+	import proxy
+}
+
+# Site HTTP en clair, même adresse, port 80 (pas de redirection perdue).
+http://{$SITE_ADDRESS:localhost} {
+	import secure_headers
+	import proxy
 }

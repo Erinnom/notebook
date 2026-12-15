@@ -105,6 +105,9 @@ ENV NODE_ENV=production \
 USER notebook
 
 # Healthcheck simple (brief INFRA) : la chaîne d'outils répond.
+# NB : buildah/buildx n'embarquent pas HEALTHCHECK dans la config de l'image
+# (vérifié 2026-12-15) ; docker-compose.yml redéclare le même test au niveau
+# service, appliqué par podman compose.
 # Une fois l'entrée BullMQ livrée (worker/src/index.ts), la sonde devra
 # plutôt vérifier la connexion Redis (dette consignée, REPORT-phase2.md).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \

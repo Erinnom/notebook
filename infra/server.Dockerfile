@@ -90,6 +90,9 @@ USER notebook
 EXPOSE 3000
 
 # Healthcheck : /api/health (contracts/openapi.yaml, opération « health »).
+# NB : buildah/buildx n'embarquent pas HEALTHCHECK dans la config de l'image
+# (vérifié 2026-12-15) ; docker-compose.yml redéclare le même test au niveau
+# service, appliqué par podman compose.
 # node:*-slim n'embarque pas curl : on passe par le fetch de Node.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=5 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || '3000') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

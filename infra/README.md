@@ -34,7 +34,13 @@ Notes rootless (vérifiées, voir REPORT-phase2.md) :
 - les conteneurs tournent en uid 10001 : les **volumes nommés** du compose
   fonctionnent ; un bind mount hôte serait lu/écrit en uid décalé (utiliser
   `:U` le cas échéant) ;
-- le tmpfs `/workspace` porte `mode=1777` (podman rejette `uid=`/`gid=`).
+- le tmpfs `/workspace` porte `mode=1777` (podman rejette `uid=`/`gid=`) ;
+- ports < 1024 non publiables sans `ip_unprivileged_port_start` : définir
+  `HTTP_PORT=8080` et `HTTPS_PORT=8443` dans `.env` (puis
+  `PUBLIC_URL=http://localhost:8080`) ;
+- postgres 18+ monte son volume sur `/var/lib/postgresql` (déjà corrigé) ;
+- les healthchecks sont déclarés au niveau compose (buildah/buildx
+  n'embarquent pas HEALTHCHECK d'image).
 
 ## Épinglages (index multi-arch, vérifiés 2026-12-14/15)
 
