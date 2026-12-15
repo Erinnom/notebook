@@ -12,8 +12,14 @@
  * Le HTML des étiquettes passe par `textContent` : jamais d'injection.
  */
 
-import { Range, RangeSet, Decoration, WidgetType, ViewPlugin, type ViewUpdate, type EditorView } from '@codemirror/view';
-import type { Extension } from '@codemirror/state';
+import { RangeSet, RangeSetBuilder, type Extension } from '@codemirror/state';
+import {
+  Decoration,
+  ViewPlugin,
+  WidgetType,
+  type EditorView,
+  type ViewUpdate,
+} from '@codemirror/view';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 
@@ -27,7 +33,6 @@ interface RemoteUserState {
 
 interface RemoteCursorState {
   head?: unknown;
-  anchor?: unknown;
 }
 
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
@@ -56,10 +61,13 @@ function resolvePosition(
   const relativeHead = cursorState?.head;
   if (relativeHead && typeof relativeHead === 'object') {
     try {
-      const absolute = Y.createAbsolutePositionFromRelativePosition(relativeHead as Y.RelativePositionSpec, ydoc);
-      if (absolute && absolute.type && typeof absolute.index === 'number') return clamp(absolute.index);
+      // La forme au repos est le JSON de position relative (wire format
+      // awareness) : reconstruction via l'utilitaire yjs dédié.
+      const relative = Y.createRelativePositionFromJSON(relativeHead);
+      const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc);
+      if (absolute !== null && typeof absolute.index === 'number') return clamp(absolute.index);
     } catch {
-      // Position relative invalide (doc détruit) : pas de decoration.
+      // Position relative invalide (doc détruit / garbage collecté) : pas de decoration.
     }
   }
   return null;
@@ -68,18 +76,18 @@ function resolvePosition(
 /** Widget d'étiquette de pseudo (caret coloré fourni par yRemoteSelections). */
 class CursorLabelWidget extends WidgetType {
   constructor(
-    readonly pseudo: string,
-    readonly color: string,
-    readonly idle: boolean,
+    private readonly pseudo: string,
+    private readonly color: string,
+    private readonly idle: boolean,
   ) {
     super();
   }
 
-  eq(other: CursorLabelWidget): boolean {
+  override eq(other: CursorLabelWidget): boolean {
     return other.pseudo === this.pseudo && other.color === this.color && other.idle === this.idle;
   }
 
-  toDOM(): HTMLElement {
+  override toDOM(): HTMLElement {
     const wrap = document.createElement('span');
     wrap.className = this.idle ? 'nb-cursor nb-cursor--idle' : 'nb-cursor';
     wrap.style.setProperty('--nb-cursor-color', this.color);
@@ -90,83 +98,86 @@ class CursorLabelWidget extends WidgetType {
     return wrap;
   }
 
-  ignoreEvent(): boolean {
+  override ignoreEvent(): boolean {
     return true;
   }
 }
 
-function computeLabels(
-  view: EditorView,
-  awareness: Awareness,
-  docLength: number,
-): RangeSet<Decoration> {
+interface LabelEntry {
+  position: number;
+  pseudo: string;
+  color: string;
+  idle: boolean;
+}
+
+function computeLabels(view: EditorView, awareness: Awareness, docLength: number): RangeSet<Decoration> {
   const ydoc = awareness.doc;
-  const ranges: Array<Range<Decoration>> = [];
+  const entries: LabelEntry[] = [];
   awareness.getStates().forEach((state: Record<string, unknown>, clientId: number) => {
     if (clientId === awareness.clientID) return;
     const user = state?.user as RemoteUserState | undefined;
     const cursor = state?.cursor as RemoteCursorState | undefined;
     const position = resolvePosition(user, cursor, ydoc, docLength);
     if (position === null) return;
-    ranges.push(
-      Range.at(
-        position,
-        Decoration.widget({
-          widget: new CursorLabelWidget(
-            sanitizePseudo(user?.pseudo),
-            sanitizeColor(user?.color),
-            user?.focus === false,
-          ),
-          side: 1,
-        }),
-      ),
-    );
+    entries.push({
+      position,
+      pseudo: sanitizePseudo(user?.pseudo),
+      color: sanitizeColor(user?.color),
+      idle: user?.focus === false,
+    });
   });
-  ranges.sort((a, b) => a.from - b.from);
-  return RangeSet.of(ranges, true);
-}
-
-class RemoteCursorLabelsPlugin {
-  decorations: RangeSet<Decoration>;
-
-  private readonly view: EditorView;
-  private readonly awareness: Awareness;
-  private readonly onAwarenessChange: () => void;
-
-  constructor(view: EditorView, awareness: Awareness) {
-    this.view = view;
-    this.awareness = awareness;
-    this.decorations = computeLabels(view, awareness, view.state.doc.length);
-    this.onAwarenessChange = () => {
-      this.decorations = computeLabels(this.view, this.awareness, this.view.state.doc.length);
-      this.view.requestRedraw();
-    };
-    awareness.on('change', this.onAwarenessChange);
+  entries.sort((a, b) => a.position - b.position);
+  // RangeSetBuilder : API publique (@codemirror/state) — Range n'a pas de
+  // constructeur public, et Range.create est @internal (absent du .d.ts).
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const entry of entries) {
+    builder.add(
+      entry.position,
+      entry.position,
+      Decoration.widget({
+        widget: new CursorLabelWidget(entry.pseudo, entry.color, entry.idle),
+        side: 1,
+      }),
+    );
   }
-
-  update(update: ViewUpdate): void {
-    if (update.docChanged) {
-      this.decorations = computeLabels(this.view, this.awareness, update.state.doc.length);
-    }
-  }
-
-  destroy(): void {
-    this.awareness.off('change', this.onAwarenessChange);
-  }
+  return builder.finish();
 }
 
 /** Extension d'éditor : étiquettes de pseudo pour les pairs connectés. */
-export function remoteCursorLabels(ytext: Y.Text, awareness: Awareness | null): Extension {
+export function remoteCursorLabels(_ytext: Y.Text, awareness: Awareness | null): Extension {
   if (!awareness) return [];
+  const aw = awareness;
   return [
     ViewPlugin.fromClass(
-      class extends RemoteCursorLabelsPlugin {
+      class {
+        decorations: RangeSet<Decoration>;
+
+        private readonly view: EditorView;
+        private readonly onAwarenessChange: () => void;
+
         constructor(view: EditorView) {
-          super(view, awareness);
+          this.view = view;
+          this.decorations = computeLabels(view, aw, view.state.doc.length);
+          this.onAwarenessChange = () => {
+            this.decorations = computeLabels(this.view, aw, this.view.state.doc.length);
+            // Transaction vide : force le CM à relire les décorations.
+            this.view.dispatch({});
+          };
+          aw.on('change', this.onAwarenessChange);
+        }
+
+        update(update: ViewUpdate): void {
+          if (update.docChanged) {
+            this.decorations = computeLabels(this.view, aw, update.state.doc.length);
+          }
+        }
+
+        destroy(): void {
+          aw.off('change', this.onAwarenessChange);
         }
       },
       {
-        decorations: (instance) => instance.decorations,
+        decorations: (instance: { decorations: RangeSet<Decoration> }) => instance.decorations,
       },
     ),
   ];

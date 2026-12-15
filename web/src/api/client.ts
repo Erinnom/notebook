@@ -72,7 +72,7 @@ export function rememberCsrfToken(token: string | null): void {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
+  method?: 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
   /** Corps JSON (serialisé automatiquement). */
   body?: unknown;
   /** Corps FormData (multipart — upload d'assets) ; ignorer `body` JSON. */

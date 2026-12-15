@@ -32,3 +32,13 @@ export function collabUrl(): string {
 export function exportPdfPath(documentId: string): string {
   return `${apiBaseUrl}/api/documents/${encodeURIComponent(documentId)}/export.pdf`;
 }
+
+/**
+ * Résout l'URL de résultat d'un rendu (`RenderStatus.resultUrl`).
+ * Le server renvoie un chemin relatif (`/api/...`) — on préfixe la base API
+ * si absente. Une URL absolue (cas future Caddy/CDN) passe telle quelle.
+ */
+export function resolveResultUrl(resultUrl: string): string {
+  if (/^https?:\/\//i.test(resultUrl)) return resultUrl;
+  return `${apiBaseUrl}${resultUrl.startsWith('/') ? '' : '/'}${resultUrl}`;
+}

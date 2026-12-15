@@ -137,8 +137,10 @@ export function setLocalPresence(
 /**
  * Convertit une position du document CodeMirror en offset du texte Yjs via
  * les positions relatives Yjs (robuste aux edits concurrents).
+ * `ydoc` peut être null (Y.Text détaché) : on retombe sur la position brute.
  */
-export function cmPositionToYjsOffset(ytext: Y.Text, ydoc: Y.Doc, position: number): number {
+export function cmPositionToYjsOffset(ytext: Y.Text, ydoc: Y.Doc | null, position: number): number {
+  if (!ydoc) return position;
   const relative = Y.createRelativePositionFromTypeIndex(ytext, position);
   const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc);
   return absolute?.index ?? position;
