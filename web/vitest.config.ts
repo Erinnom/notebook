@@ -9,5 +9,8 @@ export default defineConfig({
     include: ['test/**/*.test.{ts,tsx}'],
     restoreMocks: true,
     unstubGlobals: true,
+    // URL /collab explicite : cohérente entre jsdom (window.location) et le
+    // test E2E en environnement node (pas de window → fallback 5173 sinon).
+    env: { VITE_COLLAB_URL: 'ws://localhost:3000/collab' },
   },
 });
