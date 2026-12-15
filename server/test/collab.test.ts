@@ -9,7 +9,8 @@
  */
 
 import { HocuspocusProvider } from "@hocuspocus/provider";
-import type { AddressInfo } from "node:net";
+import { randomBytes } from "node:crypto";
+import net, { type AddressInfo } from "node:net";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { WebSocket } from "ws";
@@ -73,6 +74,49 @@ function rawConnect(path: string, cookie?: string): Promise<WebSocket> {
     ws.on("open", () => resolve(ws));
     ws.on("error", reject);
     ws.on("unexpected-response", (_req, res) => reject(new Error(`upgrade refusé : ${res.statusCode}`)));
+  });
+}
+
+/**
+ * Envoi manuel d'une requête d'upgrade WebSocket (sockets bruts) : retourne le
+ * code de la réponse HTTP sans effectuer le handshake complet. Permet de
+ * tester le contrôle d'origine du server à l'upgrade.
+ */
+function upgradeStatus(path: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const hasHost = Object.keys(headers).some((k) => k.toLowerCase() === "host");
+    const lines = [
+      `GET ${path} HTTP/1.1`,
+      ...(hasHost ? [] : [`Host: 127.0.0.1:${port}`]),
+      ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+      "",
+      "",
+    ];
+    const sock = net.createConnection({ host: "127.0.0.1", port }, () => {
+      sock.write(lines.join("\r\n"));
+    });
+    const timer = setTimeout(() => {
+      sock.destroy();
+      reject(new Error("upgrade : délai dépassé"));
+    }, 8_000);
+    let head = "";
+    sock.on("data", (d) => {
+      head += d.toString("latin1");
+      const m = /^HTTP\/1\.1 (\d{3})/.exec(head);
+      if (m) {
+        clearTimeout(timer);
+        sock.destroy();
+        resolve(Number(m[1]));
+      }
+    });
+    sock.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
   });
 }
 
@@ -283,6 +327,36 @@ describe("collaboration WS /collab", () => {
     ws4.send(authFrame("11111111-2222-3333-4444-555555555555", ""));
     await waitAuth(ws4);
     expect(await waitClose(ws4)).toBe(4404);
+  });
+
+  it("contrôle d'origine à l'upgrade : allowlist, origine atteinte derrière le proxy, refus", async () => {
+    const docId = await createDoc("Origine");
+    const path = `/collab?document=${docId}`;
+
+    // Origine explicitement autorisée (PUBLIC_URL de l'env de test).
+    expect(await upgradeStatus(path, { Origin: "http://localhost:3000" })).toBe(101);
+
+    // Origine inconnue et sans indication de proxy → refusée.
+    expect(await upgradeStatus(path, { Origin: "https://evil.example" })).toBe(401);
+
+    // Origine hors liste mais atteinte derrière le proxy inverse (Caddy écrase
+    // X-Forwarded-Proto ; le Host est transmis tel quel) → acceptée.
+    expect(
+      await upgradeStatus(path, {
+        Origin: "https://localhost:18443",
+        Host: "localhost:18443",
+        "X-Forwarded-Proto": "https",
+      }),
+    ).toBe(101);
+
+    // Origine incohérente avec X-Forwarded-Proto → refusée (CSWSH).
+    expect(
+      await upgradeStatus(path, {
+        Origin: "https://localhost:18443",
+        Host: "localhost:18443",
+        "X-Forwarded-Proto": "http",
+      }),
+    ).toBe(401);
   });
 
   it("révocation à chaud : la connexion invité est coupée en 4410", async () => {

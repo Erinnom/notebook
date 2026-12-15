@@ -392,12 +392,25 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
         return;
       }
       // Origine : acceptée si absente (clients non-navigateurs : provider node,
-      // tests) ou si présente dans la liste autorisée. Refus : 401 avant upgrade.
+      // tests) ou si présente dans la liste autorisée. Repli : origine atteinte
+      // derrière le proxy inverse — Caddy, seul entrant, pose et écrase
+      // X-Forwarded-Proto et transmet le Host tel quel, ce qui permet de
+      // reconnaître l'origine réelle (scheme://host) et de couvrir un site
+      // servi sur une autre origine que PUBLIC_URL (ex. HTTPS sur un port
+      // distinct) sans configuration supplémentaire. Anti-CSWSH préservé :
+      // une page venue d'un autre site présente une origine qui ne correspond
+      // pas à l'origine atteinte. Refus : 401 avant upgrade.
       const origin = request.headers.origin;
-      if (origin && origins.length > 0 && !origins.includes(origin)) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-        socket.destroy();
-        return;
+      if (origin) {
+        const proto = request.headers["x-forwarded-proto"];
+        const host = request.headers.host;
+        const reached =
+          typeof proto === "string" && proto.length > 0 && host ? `${proto}://${host}` : null;
+        if (!origins.includes(origin) && reached !== origin) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
       }
       void wsServer.handleUpgrade(request, socket, head);
     });
