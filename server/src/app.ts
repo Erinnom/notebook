@@ -78,11 +78,18 @@ export async function buildApp(
     max: config.RATE_LIMIT_MAX,
     timeWindow: config.RATE_LIMIT_WINDOW_SEC * 1000,
     keyGenerator: (request) => request.ip,
-    // Les ressources statiques (assets hashés, maxAge 30 jours) ne consomment
-    // pas le quota API : sinon une charge de pages/lourde peut épuiser le
-    // budget et servir un 429 sur les modules de la SPA eux-mêmes (observé en
-    // Phase 3 sur le worker pdfjs-dist en E2E navigateur).
-    allowList: (request) => request.url.startsWith("/assets/"),
+    // Deux exemptions du quota global (observées en Phase 3, E2E navigateur) :
+    // 1. ressources statiques (assets hashés, maxAge 30 jours) : sinon une
+    //    charge de pages épuise le budget et sert un 429 sur les modules de la
+    //    SPA eux-mêmes (worker pdfjs-dist) ;
+    // 2. le polling de statut de rendu D7 `GET …/renders/{jobId}` : le front le
+    //    police à 200 ms (rapide) / 1 s (fidèle) avec plafond (40/120 essais),
+    //    soit ~300 req/min à 200 ms — au-delà du quota 120/min, alors que le
+    //    contrat (openapi) ne définit PAS de 429 sur ce endpoint. L'exemption
+    //    préserve le budget pour les mutations (POST render, auth, documents).
+    allowList: (request) =>
+      request.url.startsWith("/assets/") ||
+      (request.method === "GET" && /\/renders\/[^/]+\/?$/.test(request.url)),
     addHeaders: {
       "x-ratelimit-limit": true,
       "x-ratelimit-remaining": true,

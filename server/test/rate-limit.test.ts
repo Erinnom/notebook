@@ -1,8 +1,10 @@
 /**
- * test/rate-limit.test.ts — le rate-limit global s'applique à l'API mais pas
- * aux assets statiques (allowList `/assets/`, Phase 3) : les modules de la SPA
- * (bundle, worker pdfjs) ne doivent jamais prendre un 429, même quand le
- * quota API d'une IP est épuisé (observé en E2E navigateur).
+ * test/rate-limit.test.ts — le rate-limit global s'applique aux mutations de
+ * l'API mais exempte (allowList, Phase 3) :
+ * 1. les assets statiques (bundle, worker pdfjs) ;
+ * 2. le polling de statut de rendu D7 `GET …/renders/{jobId}`.
+ * Aucun ne doit prendre un 429, même quand le quota API d'une IP est épuisé
+ * (observé en E2E navigateur).
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -12,7 +14,7 @@ import { buildApp } from "../src/app.js";
 import type { AppDeps } from "../src/deps.js";
 import { startTestEnv, stopTestEnv, type TestEnv } from "./helpers.js";
 
-describe("rate-limit : allowList des assets statiques", () => {
+describe("rate-limit : allowList assets + polling de statut", () => {
   let env: TestEnv;
   let app: TestEnv["app"];
 
@@ -49,5 +51,19 @@ describe("rate-limit : allowList des assets statiques", () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers["x-ratelimit-limit"]).toBeUndefined();
     }
+  });
+
+  it("le polling de statut D7 est exempté : il atteint la route (401 sans session), jamais 429", async () => {
+    // Quota déjà épuisé par le premier test. Le statut `GET …/renders/{jobId}`
+    // est allowListé : il atteint le handler → 401 (pas de session), pas 429.
+    for (let i = 0; i < 8; i += 1) {
+      const res = await app.inject({ method: "GET", url: "/api/documents/doc-1/renders/job-1" });
+      expect(res.statusCode).toBe(401);
+      expect(res.headers["x-ratelimit-limit"]).toBeUndefined();
+    }
+    // Le résultat (…/result) n'est PAS exempté (téléchargement ponctuel) : il
+    // prend bien le 429 du quota épuisé.
+    const result = await app.inject({ method: "GET", url: "/api/documents/doc-1/renders/job-1/result" });
+    expect(result.statusCode).toBe(429);
   });
 });
