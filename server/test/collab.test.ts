@@ -1,0 +1,398 @@
+/**
+ * test/collab.test.ts — WebSocket /collab (contracts/websocket-protocol.md) :
+ * authentification cookie/jeton (onAuthenticate), convergence temps réel,
+ * readOnly invité, codes de fermeture du contrat (4401/4403/4404/4410/4411),
+ * estampage awareness, révocation à chaud (pub/sub Redis), persistance
+ * yjs_state + content_md et rechargement à la reconnexion.
+ *
+ * Serveur réel : Fastify + crossws + Hocuspocus sur un port éphémère.
+ */
+
+import { HocuspocusProvider } from "@hocuspocus/provider";
+import type { AddressInfo } from "node:net";
+import { Awareness } from "y-protocols/awareness";
+import * as Y from "yjs";
+import { WebSocket } from "ws";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createCollab, type CollabRuntime } from "../src/collab/hocuspocus.js";
+import {
+  apiCall,
+  registerSession,
+  startTestEnv,
+  stopTestEnv,
+  truncateAll,
+  until,
+  type Session,
+  type TestEnv,
+} from "./helpers.js";
+
+/* ------------------------------------------------------------ protocole bas niveau */
+
+/** Message d'authentification client : varString(docName) + Auth(Token) + varString(token). */
+function authFrame(documentName: string, token: string): Uint8Array {
+  const enc = encoding.createEncoder();
+  encoding.writeVarString(enc, documentName);
+  encoding.writeVarUint(enc, 2); // MessageType.Auth
+  encoding.writeVarUint(enc, 0); // AuthMessageType.Token
+  encoding.writeVarString(enc, token);
+  return encoding.toUint8Array(enc);
+}
+
+interface ServerFrame {
+  type: number;
+  authType?: number;
+  text?: string;
+}
+
+function decodeFrame(data: Uint8Array): ServerFrame | null {
+  try {
+    const dec = decoding.createDecoder(data);
+    decoding.readVarString(dec); // adresse (documentName[\\0sessionId])
+    const type = decoding.readVarUint(dec);
+    if (type === 2) {
+      const authType = decoding.readVarUint(dec);
+      let text: string | undefined;
+      try {
+        text = decoding.readVarString(dec);
+      } catch {
+        // pas de charge utile (ex. demande de token).
+      }
+      return { type, authType, text };
+    }
+    return { type };
+  } catch {
+    return null;
+  }
+}
+
+function rawConnect(path: string, cookie?: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, cookie ? { headers: { Cookie: cookie } } : undefined);
+    ws.on("open", () => resolve(ws));
+    ws.on("error", reject);
+    ws.on("unexpected-response", (_req, res) => reject(new Error(`upgrade refusé : ${res.statusCode}`)));
+  });
+}
+
+/** Attend le premier frame d'authentification du server. */
+function waitAuth(ws: WebSocket, timeoutMs = 8_000): Promise<ServerFrame> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("authentification : délai dépassé")), timeoutMs);
+    const onMessage = (data: Buffer): void => {
+      const frame = decodeFrame(new Uint8Array(data));
+      if (frame && frame.type === 2) {
+        clearTimeout(timer);
+        resolve(frame);
+      }
+    };
+    ws.on("message", onMessage);
+    ws.on("close", (code: number) => {
+      clearTimeout(timer);
+      reject(new Error(`fermé avant authentification (code ${code})`));
+    });
+    ws.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+function waitClose(ws: WebSocket): Promise<number> {
+  return new Promise((resolve) => ws.on("close", (code: number) => resolve(code)));
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* ------------------------------------------------------------ fixture */
+
+let env: TestEnv;
+let app: TestEnv["app"];
+let pool: TestEnv["pool"];
+let collab: CollabRuntime;
+let port: number;
+let alice: Session;
+let bob: Session;
+
+async function createDoc(title: string, markdown = ""): Promise<string> {
+  const res = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title, markdown } });
+  expect(res.statusCode).toBe(201);
+  return res.json().id as string;
+}
+
+async function createShare(docId: string, role: "read" | "write"): Promise<{ token: string; id: string }> {
+  const res = await apiCall(app, "POST", `/api/documents/${docId}/shares`, { session: alice, body: { role } });
+  expect(res.statusCode).toBe(201);
+  return { token: res.json().token as string, id: res.json().id as string };
+}
+
+/** Fournier utilisateur : cookie de session à l'upgrade (aucun message d'auth nécessaire). */
+function connectUser(cookie: string, documentId: string) {
+  const ydoc = new Y.Doc();
+  const awareness = new Awareness(ydoc);
+  class CookieSocket extends WebSocket {
+    constructor(address: string | URL) {
+      super(String(address), { headers: { Cookie: cookie } });
+    }
+  }
+  // `WebSocketPolyfill` est accepté à l'exécution par le fournisseur de WS
+  // sous-jacent mais absent du type public du provider — d'où le cast.
+  const options = {
+    url: `ws://127.0.0.1:${port}/collab`,
+    name: documentId,
+    document: ydoc,
+    awareness,
+    WebSocketPolyfill: CookieSocket,
+  };
+  const provider = new HocuspocusProvider(
+    options as ConstructorParameters<typeof HocuspocusProvider>[0],
+  );
+  return { provider, ydoc, awareness };
+}
+
+/** Fournier invité : jeton dans le message d'auth + query params (pseudo). */
+function connectGuest(token: string, documentId: string, pseudo?: string) {
+  const ydoc = new Y.Doc();
+  const awareness = new Awareness(ydoc);
+  const query = `?token=${encodeURIComponent(token)}${pseudo ? `&pseudo=${encodeURIComponent(pseudo)}` : ""}`;
+  const provider = new HocuspocusProvider({
+    url: `ws://127.0.0.1:${port}/collab${query}`,
+    name: documentId,
+    token,
+    document: ydoc,
+    awareness,
+  });
+  return { provider, ydoc, awareness };
+}
+
+const synced = (p: { provider: HocuspocusProvider }): Promise<void> =>
+  until(
+    () => p.provider.isSynced && p.provider.isAuthenticated,
+    Boolean,
+    10_000,
+  ).then(() => undefined);
+
+describe("collaboration WS /collab", () => {
+  beforeAll(async () => {
+    env = await startTestEnv();
+    app = env.app;
+    pool = env.pool;
+    collab = createCollab({ config: env.config, pool: env.pool, redisUrl: env.config.REDIS_URL });
+    collab.attachUpgrade(app.server);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    port = (app.server.address() as AddressInfo).port;
+    alice = await registerSession(app, "alice@test.local", "alice-password-1", "Alice");
+    bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+  });
+
+  afterAll(async () => {
+    await collab.stop();
+    await env.stop();
+  });
+
+  it("utilisateur authentifié par cookie : convergence A→B puis B→A", async () => {
+    const docId = await createDoc("Convergence", "# Départ\n");
+    const a = connectUser(alice.cookie, docId);
+    const b = connectUser(alice.cookie, docId);
+    await synced(a);
+    await synced(b);
+
+    // A édite → B reçoit.
+    const textA = a.ydoc.getText("default");
+    textA.insert(textA.length, " — EDIT A");
+    await until(() => b.ydoc.getText("default").toString().includes("EDIT A"), Boolean, 10_000);
+
+    // B édite → A reçoit.
+    b.ydoc.getText("default").insert(0, "EDIT B\n");
+    await until(() => a.ydoc.getText("default").toString().startsWith("EDIT B"), Boolean, 10_000);
+
+    a.provider.destroy();
+    b.provider.destroy();
+  });
+
+  it("scope annoncé à l'authentification : read-write (owner) / readonly (invité read)", async () => {
+    const docId = await createDoc("Scopes");
+    const readShare = await createShare(docId, "read");
+
+    const ownerWs = await rawConnect("/collab", alice.cookie);
+    ownerWs.send(authFrame(docId, ""));
+    const ownerFrame = await waitAuth(ownerWs);
+    expect(ownerFrame.authType).toBe(2); // Authenticated
+    expect(ownerFrame.text).toBe("read-write");
+    ownerWs.close();
+
+    const guestWs = await rawConnect(`/collab?token=${readShare.token}`);
+    guestWs.send(authFrame(docId, readShare.token));
+    const guestFrame = await waitAuth(guestWs);
+    expect(guestFrame.authType).toBe(2);
+    expect(guestFrame.text).toBe("readonly");
+    guestWs.close();
+  });
+
+  it("invité read-only : le server rejette ses mises à jour", async () => {
+    const docId = await createDoc("ReadOnly", "Contenu initial\n");
+    const share = await createShare(docId, "read");
+
+    const owner = connectUser(alice.cookie, docId);
+    await synced(owner);
+    const guest = connectGuest(share.token, docId, "Invité");
+    await synced(guest);
+
+    // Le client invité applique localement, mais le server (readOnly) refuse.
+    guest.ydoc.getText("default").insert(guest.ydoc.getText("default").length, " GUEST-XYZ");
+    await sleep(1_200);
+    expect(owner.ydoc.getText("default").toString()).toBe("Contenu initial\n");
+    // Et rien n'est persisté côté server.
+    const { rows } = await pool.query<{ content_md: string | null }>(
+      "SELECT content_md FROM documents WHERE id = $1",
+      [docId],
+    );
+    expect(rows[0]?.content_md).not.toContain("GUEST-XYZ");
+
+    owner.provider.destroy();
+    guest.provider.destroy();
+  });
+
+  it("échecs d'authentification : jeton inconnu 4401, sans session 4401, sans droit 4403, doc inconnu 4404", async () => {
+    const docId = await createDoc("AuthEchecs");
+
+    // Jeton de format valide mais inconnu → 4401.
+    const unknownToken = "A".repeat(43);
+    const ws1 = await rawConnect(`/collab?token=${unknownToken}`);
+    ws1.send(authFrame(docId, unknownToken));
+    const frame1 = await waitAuth(ws1);
+    expect(frame1.authType).toBe(1); // PermissionDenied
+    expect(await waitClose(ws1)).toBe(4401);
+
+    // Aucun cookie, jeton vide → 4401.
+    const ws2 = await rawConnect("/collab");
+    ws2.send(authFrame(docId, ""));
+    await waitAuth(ws2);
+    expect(await waitClose(ws2)).toBe(4401);
+
+    // Utilisateur connecté sans droit sur le doc → 4403.
+    const ws3 = await rawConnect("/collab", bob.cookie);
+    ws3.send(authFrame(docId, ""));
+    const frame3 = await waitAuth(ws3);
+    expect(frame3.authType).toBe(1);
+    expect(await waitClose(ws3)).toBe(4403);
+
+    // Document inconnu → 4404.
+    const ws4 = await rawConnect("/collab", alice.cookie);
+    ws4.send(authFrame("11111111-2222-3333-4444-555555555555", ""));
+    await waitAuth(ws4);
+    expect(await waitClose(ws4)).toBe(4404);
+  });
+
+  it("révocation à chaud : la connexion invité est coupée en 4410", async () => {
+    const docId = await createDoc("Révocation");
+    const share = await createShare(docId, "write");
+
+    const ws = await rawConnect(`/collab?token=${share.token}`);
+    ws.send(authFrame(docId, share.token));
+    const frame = await waitAuth(ws);
+    expect(frame.authType).toBe(2); // authentifié d'abord
+
+    const closed = waitClose(ws);
+    const revoke = await apiCall(app, "DELETE", `/api/documents/${docId}/shares/${share.id}`, {
+      session: alice,
+    });
+    expect(revoke.statusCode).toBe(204);
+    // Pub/sub Redis → fermeture immédiate avec le code du contrat.
+    expect(await closed).toBe(4410);
+  });
+
+  it("message binaire > 1 MiB → fermeture 4411", async () => {
+    const docId = await createDoc("GrosMessage");
+    const ws = await rawConnect("/collab", alice.cookie);
+    ws.send(authFrame(docId, ""));
+    const frame = await waitAuth(ws);
+    expect(frame.authType).toBe(2);
+
+    const enc = encoding.createEncoder();
+    encoding.writeVarString(enc, docId);
+    encoding.writeVarUint(enc, 0); // Sync
+    const big = Buffer.concat([encoding.toUint8Array(enc), Buffer.alloc(1024 * 1024 + 256)]);
+
+    const closed = waitClose(ws);
+    ws.send(big);
+    expect(await closed).toBe(4411);
+  });
+
+  it("awareness : le server estampe pseudo/color ; le client ne peut pas usurper", async () => {
+    const docId = await createDoc("Awareness");
+    const share = await createShare(docId, "write");
+
+    const owner = connectUser(alice.cookie, docId);
+    await synced(owner);
+    const guest = connectGuest(share.token, docId, "Zorro");
+    await synced(guest);
+
+    // Le client invité prétend autre chose ; le server écrase (pseudo du lien + color dérivée).
+    guest.awareness.setLocalStateField("user", { pseudo: "Usurpateur", color: "#ff0000" });
+
+    await until(
+      () => {
+        for (const state of owner.awareness.getStates().values()) {
+          const user = (state as { user?: { pseudo?: string } }).user;
+          if (user?.pseudo === "Zorro") return true;
+        }
+        return false;
+      },
+      Boolean,
+      10_000,
+    );
+
+    for (const state of owner.awareness.getStates().values()) {
+      const user = (state as { user?: { pseudo?: string; color?: string } }).user;
+      expect(user?.pseudo).not.toBe("Usurpateur");
+      if (user?.pseudo === "Zorro") expect(user.color).toBeTruthy();
+    }
+
+    owner.provider.destroy();
+    guest.provider.destroy();
+  });
+
+  it("persistance : yjs_state + content_md en base, rechargement à la reconnexion", async () => {
+    const docId = await createDoc("Mémoire");
+    const owner = connectUser(alice.cookie, docId);
+    await synced(owner);
+
+    const text = owner.ydoc.getText("default");
+    text.insert(0, "Mémoire persistante\n");
+
+    // Debounce de persistance (2 s) → flush explicite de secours.
+    await sleep(2_300);
+    collab.hocuspocus.flushPendingStores();
+
+    const stored = (await until(
+      async () => {
+        const { rows } = await pool.query<{ content_md: string | null; yjs_state: Buffer | null }>(
+          "SELECT content_md, yjs_state FROM documents WHERE id = $1",
+          [docId],
+        );
+        return rows[0] ?? null;
+      },
+      (row) => row !== null && row.content_md === "Mémoire persistante\n" && row.yjs_state !== null,
+      10_000,
+    ))!;
+    expect(stored.yjs_state!.byteLength).toBeGreaterThan(0);
+
+    owner.provider.destroy();
+    await sleep(300);
+
+    // Reconnexion : le contenu est rechargé depuis yjs_state (fetch).
+    const owner2 = connectUser(alice.cookie, docId);
+    await synced(owner2);
+    expect(owner2.ydoc.getText("default").toString()).toBe("Mémoire persistante\n");
+    owner2.provider.destroy();
+  });
+
+  it("nettoyage inter-tests", async () => {
+    await truncateAll(pool);
+    alice = await registerSession(app, "alice@test.local", "alice-password-1", "Alice");
+    bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+    expect(true).toBe(true);
+  });
+});
