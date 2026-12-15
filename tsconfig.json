@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "files": [],
+  "references": [
+    { "path": "./server/tsconfig.test.json" },
+    { "path": "./web/tsconfig.json" },
+    { "path": "./worker/tsconfig.json" }
+  ]
+}

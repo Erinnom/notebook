@@ -18,7 +18,6 @@
     "@fastify/rate-limit": "11.3.0",
     "@fastify/static": "11.0.0",
     "@hocuspocus/common": "4.10.0",
-    "@hocuspocus/extension-database": "4.10.0",
     "@hocuspocus/server": "4.10.0",
     "@node-rs/argon2": "2.2.2",
     "bullmq": "6.7.14",
