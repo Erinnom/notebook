@@ -5,6 +5,7 @@
  */
 
 import { Worker } from "bullmq";
+import crypto from "node:crypto";
 import { Redis } from "ioredis";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -243,6 +244,36 @@ describe("API complète + rendu E2E", () => {
     const result = await apiCall(app, "GET", `/api/s/${token}/renders/${jobId}/result`);
     expect(result.statusCode).toBe(200);
     expect(String(result.body)).toContain("Rapport de test");
+  });
+
+  it("résultat : job pas encore terminé → 409 (user + guest), job inconnu → 404", async () => {
+    const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc 409" } });
+    const docId = doc.json().id as string;
+    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+      session: alice,
+      body: { role: "read" },
+    });
+    const token = share.json().token as string;
+
+    // Job inserted directly as "queued" (no worker picked it up).
+    const jobId = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO render_jobs (id, document_id, requested_by, format, source_hash, status)
+       VALUES ($1, $2, $3, 'html', $4, 'queued')`,
+      [jobId, docId, alice.userId, crypto.createHash("sha256").update("queued").digest()],
+    );
+
+    const userPending = await apiCall(app, "GET", `/api/documents/${docId}/renders/${jobId}/result`, { session: alice });
+    expect(userPending.statusCode).toBe(409);
+    const guestPending = await apiCall(app, "GET", `/api/s/${token}/renders/${jobId}/result`);
+    expect(guestPending.statusCode).toBe(409);
+
+    const userUnknown = await apiCall(app, "GET", `/api/documents/${docId}/renders/${crypto.randomUUID()}/result`, {
+      session: alice,
+    });
+    expect(userUnknown.statusCode).toBe(404);
+    const guestUnknown = await apiCall(app, "GET", `/api/s/${token}/renders/${crypto.randomUUID()}/result`);
+    expect(guestUnknown.statusCode).toBe(404);
   });
 
   /* ---------------------------------------------------------- assets */

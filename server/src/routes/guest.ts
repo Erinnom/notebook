@@ -8,7 +8,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
-import { gone, notFound } from "../lib/errors.js";
+import { conflict, gone, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import { tokenHash } from "../lib/ids.js";
 import {
@@ -97,9 +97,11 @@ export async function guestRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     const params = request.params as { token: string; jobId: string };
     const share = await resolveGuestShare(deps, params.token);
     const job = await findRenderJobById(pool, params.jobId);
-    if (!job || job.document_id !== share.document_id || job.status !== "done") {
-      throw notFound("Résultat introuvable");
+    if (!job || job.document_id !== share.document_id) throw notFound("Résultat introuvable");
+    if (job.status === "queued" || job.status === "running") {
+      throw conflict("Rendu pas encore terminé — réessayer");
     }
+    if (job.status !== "done") throw notFound("Résultat introuvable");
     const file = await readResultFile(deps.config.RESULTS_DIR, job.result_path);
     if (!file) throw notFound("Résultat introuvable");
     return reply

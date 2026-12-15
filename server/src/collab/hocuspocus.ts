@@ -8,8 +8,10 @@
  * - Estampage awareness `pseudo`/`color` depuis le contexte (§2).
  * - Révocation à chaud : cache 5 s dans `beforeHandleMessage` (§5.1) +
  *   pub/sub Redis `share:revoked:<shareId>` (§5.2) + revalidation `onTokenSync` (§5.3).
- * - Persistance via @hocuspocus/extension-database sur PostgreSQL (§7) :
- *   `yjs_state` source de vérité, `content_md` dérivé (même transaction).
+ * - Persistance PostgreSQL via hooks de premier niveau (`onLoadDocument` /
+ *   `onStoreDocument` — l'extension `@hocuspocus/extension-database` décode en
+ *   V1 et est écartée, server/REPORT-phase2.md D6) : `yjs_state` source de
+ *   vérité, `content_md` dérivé (même transaction).
  */
 
 import type { IncomingMessage } from "node:http";
