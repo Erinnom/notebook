@@ -112,7 +112,11 @@ export async function buildApp(
     await app.register(fastifyStatic, {
       root: staticDir,
       wildcard: true,
-      index: false, // le repli SPA (notFoundHandler) sert index.html
+      // Audit Phase 4 F1 : index:false + joker faisait renvoyer 403 sur
+      // GET / (le plugin ne bascule en notFound qu'à l'ENOENT). On sert
+      // explicitement index.html ; les routes SPA profondes (/dashboard…)
+      // restent au repli notFoundHandler ci-dessous.
+      index: ["index.html"],
       maxAge: "30d",
     });
   }
