@@ -269,9 +269,12 @@ e2e("rendu HTML de reference.md", () => {
       .find((s) => s.includes(".admonition.info")) ?? "";
     expect(style).toContain(".admonition.info");
     expect(style).toMatch(/\.admonition\s*\{[\s\S]*?border-radius/);
-    // Pleine largeur de l'iframe : le body ne porte aucun contraint max-width.
+    // Pleine largeur de l'iframe : le body ne porte AUCUN contraint max-width
+    // — `max-width: none` est permis (il annule le `36em` du template HTML
+    // par défaut de pandoc), toute autre valeur est un contraint.
     const bodyBlock = style.match(/body\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(bodyBlock).not.toContain("max-width");
+    const mw = bodyBlock.match(/max-width:\s*([^;}]+)/)?.[1]?.trim();
+    expect(mw === undefined || mw === "none").toBe(true);
   });
 
   it("alias de la syntaxe du template : note→info, important→danger", () => {

@@ -24,8 +24,13 @@
   --nb-tip: #2f6b45;
 }
 
+/* Le template HTML par défaut de pandoc 3.14 injecte SON propre <style>
+ * (background light-dark, color-scheme dark…) : on fige le scheme clair —
+ * l'aperçu imite une page imprimée, jamais un mode sombre. */
 html {
   font-size: 16px;
+  color-scheme: light;
+  background: #ffffff;
 }
 
 body {
@@ -34,8 +39,10 @@ body {
     "Source Serif Pro", Georgia, "Times New Roman", "Liberation Serif", serif;
   color: var(--nb-ink);
   background: #ffffff;
-  /* Pleine largeur de l'iframe d'aperçu : marges de page raisonnable,
-     pas de contraint « livre » (exigence utilisateur 2026-12-16). */
+  /* Pleine largeur de l'iframe d'aperçu : le <style> par défaut du template
+     pandoc impose une contraint de largeur (36em) + marges 50px — on
+     l'annule explicitement (exigence utilisateur 2026-12-16 : élargissement). */
+  max-width: none;
   margin: 0;
   padding: 2rem 2.5rem 3.5rem;
   line-height: 1.6;
@@ -68,6 +75,15 @@ a {
   text-decoration-thickness: 1px;
 }
 a:hover { color: #083a70; }
+/* Le template par défaut met `a:visited { color: inherit }` : on garde la
+   teinte lien même après visite. */
+a:visited { color: var(--nb-link); }
+
+/* Bloc de titre du template (header#title-block-header) : centré (esprit
+   page de titre imprimée) mais marge raisonnable — le défaut met 4em. */
+header {
+  margin-bottom: 1.5rem;
+}
 
 /* Code : monospace sur fond gris clair, cadre fin — pas d'arrondi marcado. */
 code, pre, kbd, samp {
@@ -104,9 +120,19 @@ pre code {
 table {
   border-collapse: collapse;
   width: 100%;
+  /* Le template par défaut met `display: block; overflow-x: auto` sur les
+     tableaux : on revient au comportement table (largeur réelle, cellules
+     alignées) ; le défilement horizontal des blocs de code est préservé
+     par la règle `pre` plus bas. */
+  display: table;
   margin: 1rem 0;
   font-size: 0.95rem;
   border: 1px solid #6f6e69;
+}
+/* Filets par défaut du template (tbody/th en currentColor) annulés :
+   le cadre complet et le filet double d'en-tête ci-dessous font foi. */
+tbody {
+  border: none;
 }
 thead th {
   border: 1px solid var(--nb-rule);
