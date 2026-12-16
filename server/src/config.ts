@@ -41,7 +41,7 @@ const EnvSchema = z.object({
   RENDER_MAX_OUTPUT_BYTES: z.coerce.number().int().positive().default(64 * 1024 * 1024),
   RENDER_MAX_PAGES: z.coerce.number().int().positive().default(400),
   RATE_LIMIT_WINDOW_SEC: z.coerce.number().int().positive().default(60),
-  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(600),
   UPLOADS_DIR: z.string().min(1).default("/uploads"),
   RESULTS_DIR: z.string().min(1).default("/results"),
   /** Racine de la SPA buildée servie en statique (image Docker : /app/public). */

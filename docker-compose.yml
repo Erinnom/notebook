@@ -86,7 +86,7 @@ services:
       REMOTE_IMAGE_ALLOW_HTTP: ${REMOTE_IMAGE_ALLOW_HTTP:-false}
       REMOTE_IMAGE_ALLOW_PRIVATE: ${REMOTE_IMAGE_ALLOW_PRIVATE:-false}
       RATE_LIMIT_WINDOW_SEC: ${RATE_LIMIT_WINDOW_SEC:-60}
-      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-600}
       UPLOADS_DIR: /uploads
       RESULTS_DIR: /results
       # STATIC_DIR est fourni par infra/server.Dockerfile (ENV /app/public).
