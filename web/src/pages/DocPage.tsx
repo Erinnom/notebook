@@ -13,8 +13,9 @@
  * 404 sur GET pour un non-propriétaire ; le vrai garde-fou est côté WS.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import type { EditorView } from '@codemirror/view';
 import type { Awareness } from 'y-protocols/awareness';
 
 import { api } from '../api';
@@ -25,11 +26,13 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { exportPdfPath, resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import { insertMarkdownAtCursor } from '../editor/images';
 import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
+import { ImageDialog } from '../components/ImageDialog';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -59,6 +62,8 @@ export function DocPage() {
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
   const [exporting, setExporting] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
+  const editorViewRef = useRef<EditorView | null>(null);
 
   // ---- métadonnées --------------------------------------------------------
   useEffect(() => {
@@ -220,6 +225,20 @@ export function DocPage() {
     }
   }, [id, doc, push]);
 
+  // ---- image (upload + URL) ------------------------------------------------
+  const handleEditorReady = useCallback((view: EditorView): void => {
+    editorViewRef.current = view;
+  }, []);
+
+  const insertImage = useCallback(
+    (imageMarkdown: string): void => {
+      if (!bundle || readOnly) return;
+      // Insertion au curseur via la chaîne Yjs (collaborative, persistante).
+      insertMarkdownAtCursor(bundle.ytext, editorViewRef.current, imageMarkdown);
+    },
+    [bundle, readOnly],
+  );
+
   // ---- en-tête YAML (frontmatter) -------------------------------------------
   const saveYaml = useCallback(
     (fields: FrontmatterFields): void => {
@@ -283,9 +302,14 @@ export function DocPage() {
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
         {!readOnly ? (
-          <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
-            En-tête YAML
-          </Button>
+          <>
+            <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+              En-tête YAML
+            </Button>
+            <Button small onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
+              Image
+            </Button>
+          </>
         ) : null}
         <Link className="nb-btn" to={`/share/${doc.id}`}>
           Partager
@@ -311,7 +335,12 @@ export function DocPage() {
           </div>
           <div className="nb-pane-body">
             {bundle ? (
-              <MarkdownEditor ytext={bundle.ytext} awareness={bundle.awareness} readOnly={readOnly} />
+              <MarkdownEditor
+                ytext={bundle.ytext}
+                awareness={bundle.awareness}
+                readOnly={readOnly}
+                onReady={handleEditorReady}
+              />
             ) : (
               <Spinner label="Initialisation" />
             )}
@@ -349,6 +378,13 @@ export function DocPage() {
 
       {yamlOpen && bundle ? (
         <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+      ) : null}
+      {imageOpen && doc ? (
+        <ImageDialog
+          documentId={doc.id}
+          onClose={() => setImageOpen(false)}
+          onInsert={insertImage}
+        />
       ) : null}
     </main>
   );

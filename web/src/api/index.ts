@@ -8,7 +8,7 @@
  */
 
 import { apiBaseUrl } from '../config';
-import { apiRequest } from './client';
+import { apiRequest, ApiError } from './client';
 import type {
   Asset,
   CreateShareRequest,
@@ -97,20 +97,48 @@ export const api = {
   },
 
   // ------------------------------------------------------------ assets
-  uploadAsset(documentId: string, file: File, signal?: AbortSignal): Promise<Asset> {
+  /**
+   * Téléversement d'une image. Invité : `shareToken` (en-tête `x-share-token`)
+   * — le server accepte un partage en écriture sur cette route (voir
+   * server/src/routes/assets.ts).
+   */
+  uploadAsset(
+    documentId: string,
+    file: File,
+    opts: { signal?: AbortSignal; shareToken?: string } = {},
+  ): Promise<Asset> {
     const formData = new FormData();
     formData.append('file', file);
     return apiRequest<Asset>(`/api/documents/${enc(documentId)}/assets`, {
       method: 'POST',
       body: formData,
       formData: true,
-      signal,
+      headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
+      signal: opts.signal,
     });
   },
 
   /** URL directe d'une image (cookie de session ou X-Share-Token pour invités). */
   assetUrl(assetId: string): string {
     return `${apiBaseUrl}/api/assets/${enc(assetId)}`;
+  },
+
+  /**
+   * Télécharge l'image en binaire (aperçu immédiat après upload). Un `<img>`
+   * ne peut pas porter d'en-tête : pour un invité on passe par fetch +
+   * `x-share-token`, puis `URL.createObjectURL` côté appelant.
+   */
+  async fetchAssetImage(
+    assetId: string,
+    opts: { shareToken?: string; signal?: AbortSignal } = {},
+  ): Promise<Blob> {
+    const response = await fetch(api.assetUrl(assetId), {
+      headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
+      credentials: 'same-origin',
+      signal: opts.signal,
+    });
+    if (!response.ok) throw new ApiError(response.status, 'asset_image', 'Image illisible.');
+    return response.blob();
   },
 
   // ------------------------------------------------------------ shares

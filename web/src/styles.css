@@ -560,14 +560,16 @@ h2 {
 }
 
 /* Groupes de champs sobres (fieldset natif, pas de chrome supplémentaire). */
-.nb-drawer fieldset {
+.nb-drawer fieldset,
+.nb-dialog fieldset {
   border: 1px solid var(--nb-border);
   border-radius: var(--nb-radius);
   margin: 0 0 1rem;
   padding: 0.75rem;
 }
 
-.nb-drawer legend {
+.nb-drawer legend,
+.nb-dialog legend {
   font-size: 0.78rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -605,6 +607,42 @@ h2 {
 
 .nb-accent-row input[type='text'] {
   flex: 1;
+}
+
+/* Dialogue centré (insertion d'image). */
+.nb-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(480px, 94vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--nb-surface);
+  border: 1px solid var(--nb-border);
+  border-radius: var(--nb-radius);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--nb-text) 22%, transparent);
+  z-index: 41;
+}
+
+.nb-dialog-body {
+  overflow-y: auto;
+  padding: 0.9rem;
+}
+
+.nb-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.nb-image-preview img {
+  max-width: 96px;
+  max-height: 96px;
+  border: 1px solid var(--nb-border);
+  border-radius: var(--nb-radius);
 }
 
 /* ------------------------------------------------------------- responsive */

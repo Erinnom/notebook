@@ -13,8 +13,9 @@
  *    aucun cookie ni CSRF requis).
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router';
+import type { EditorView } from '@codemirror/view';
 
 import { api } from '../api';
 import { ApiError, errorMessage } from '../api/client';
@@ -23,11 +24,13 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import { insertMarkdownAtCursor } from '../editor/images';
 import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
+import { ImageDialog } from '../components/ImageDialog';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -47,6 +50,8 @@ export function GuestPage() {
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
   const [yamlOpen, setYamlOpen] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
+  const editorViewRef = useRef<EditorView | null>(null);
 
   // ---- résolution du lien (public) ----------------------------------------
   useEffect(() => {
@@ -144,7 +149,19 @@ export function GuestPage() {
     setJoined(true);
   };
 
-  // ---- en-tête YAML (invité en écriture) ------------------------------------
+  // ---- image / en-tête YAML (invité en écriture) -----------------------------
+  const handleEditorReady = useCallback((view: EditorView): void => {
+    editorViewRef.current = view;
+  }, []);
+
+  const insertImage = useCallback(
+    (imageMarkdown: string): void => {
+      if (!bundle) return;
+      insertMarkdownAtCursor(bundle.ytext, editorViewRef.current, imageMarkdown);
+    },
+    [bundle],
+  );
+
   const saveYaml = useCallback(
     (fields: FrontmatterFields): void => {
       if (!bundle) return;
@@ -214,9 +231,14 @@ export function GuestPage() {
         </span>
         <span className="nb-spacer" style={{ flex: 1 }} />
         {!readOnly ? (
-          <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
-            En-tête YAML
-          </Button>
+          <>
+            <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+              En-tête YAML
+            </Button>
+            <Button small onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
+              Image
+            </Button>
+          </>
         ) : null}
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
@@ -231,7 +253,12 @@ export function GuestPage() {
             </div>
             <div className="nb-pane-body">
               {bundle ? (
-                <MarkdownEditor ytext={bundle.ytext} awareness={bundle.awareness} readOnly={readOnly} />
+                <MarkdownEditor
+                  ytext={bundle.ytext}
+                  awareness={bundle.awareness}
+                  readOnly={readOnly}
+                  onReady={handleEditorReady}
+                />
               ) : (
                 <Spinner label="Initialisation" />
               )}
@@ -269,6 +296,14 @@ export function GuestPage() {
 
         {yamlOpen && bundle ? (
           <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+        ) : null}
+        {imageOpen && resolution ? (
+          <ImageDialog
+            documentId={resolution.documentId}
+            shareToken={token}
+            onClose={() => setImageOpen(false)}
+            onInsert={insertImage}
+          />
         ) : null}
       </main>
     </div>

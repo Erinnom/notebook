@@ -77,6 +77,8 @@ export interface RequestOptions {
   body?: unknown;
   /** Corps FormData (multipart — upload d'assets) ; ignorer `body` JSON. */
   formData?: boolean;
+  /** En-têtes additionnels (ex. `x-share-token` pour un invité). */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -95,7 +97,7 @@ export async function apiRequest<T>(
   retried = false,
 ): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
   let body: BodyInit | undefined;
 
   if (options.formData) {
