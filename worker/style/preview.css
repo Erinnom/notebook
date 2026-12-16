@@ -1,18 +1,25 @@
 /*
- * preview.css — CSS d'aperçu HTML autonome, imitant style/notebook.sty
- * (mêmes couleurs, mêmes admonitions, même typographie sobre).
- * Injecté dans le <head> du HTML autonome par le pipeline (render.ts).
+ * preview.css — CSS d'aperçu HTML autonome, rendu « Notion » :
+ * fond blanc aéré, typographie système soignée, admonitions douces,
+ * panneaux de code arrondis, tableaux discrets, liens accentués.
+ * Injecté dans le <head> du HTML autonome par le pipeline (render.ts, -H).
+ * Contraintes : aucun @import réseau (CSP de l'iframe : default-src 'none',
+ * styles inline uniquement) ; classes contractuelles préservées
+ * (.admonition.info|.warning|.danger|.tip, <table>, <math>, <code>, <img>).
  */
 
 :root {
-  --nb-ink: #1f2937;
-  --nb-muted: #6b7280;
-  --nb-rule: #9ca3af;
-  --nb-code-bg: #f3f4f6;
-  --nb-info: #2e86ab;
-  --nb-warning: #d97706;
-  --nb-danger: #dc2626;
-  --nb-tip: #16a34a;
+  --nb-ink: #37352f;          /* texte principal (encre Notion) */
+  --nb-muted: #787774;        /* texte secondaire */
+  --nb-accent: #2383e2;       /* bleu d'accent (liens, listes) */
+  --nb-accent-dark: #0b6bcb;
+  --nb-rule: #e9e9e7;         /* filets discrets */
+  --nb-code-bg: #f7f6f3;      /* fond des blocs de code */
+  --nb-code-inline: #eb5757;  /* texte du code inline */
+  --nb-info: #0b6bcb;
+  --nb-warning: #b45f06;
+  --nb-danger: #d44c47;
+  --nb-tip: #0f7b3f;
 }
 
 html {
@@ -20,61 +27,95 @@ html {
 }
 
 body {
-  font-family: "DejaVu Serif", "Liberation Serif", Georgia, serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial,
+    "Noto Sans", "Liberation Sans", sans-serif;
   color: var(--nb-ink);
   background: #ffffff;
-  /* Pleine largeur de l'ovale d'aperçu : les blocs de code doivent être
-     larges pour rester lisibles (exigence utilisateur 2026-12-15). */
-  margin: 1rem 1.25rem;
-  padding: 0;
-  line-height: 1.55;
+  /* Pleine largeur de l'iframe d'aperçu : pas de contraint de largeur « page
+     livre », seulement des marges d'aération (exigence utilisateur
+     2026-12-16). */
+  margin: 0;
+  padding: 1.25rem 1.75rem 3rem;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Titres : mêmes niveaux/graisses que le .sty (titlesec) */
+/* Titres : hiérarchie sans-serif, gras, espacés — lecture Notion. */
 h1, h2, h3, h4, h5, h6 {
-  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  font-family: inherit;
   color: var(--nb-ink);
-  line-height: 1.25;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
-h1 { font-size: 1.6rem; margin-top: 2.2rem; }
-h2 { font-size: 1.3rem; margin-top: 1.8rem; }
-h3 { font-size: 1.1rem; margin-top: 1.4rem; }
+h1 { font-size: 1.875rem; margin: 2rem 0 0.6rem; }
+h2 { font-size: 1.5rem;   margin: 1.75rem 0 0.5rem; }
+h3 { font-size: 1.25rem;  margin: 1.5rem 0 0.4rem; }
+h4 { font-size: 1.1rem;   margin: 1.25rem 0 0.35rem; }
+h5, h6 { font-size: 1rem; margin: 1.1rem 0 0.3rem; }
+h1:first-child,
+h2:first-child { margin-top: 0.25rem; }
 
-a { color: var(--nb-ink); }
+p { margin: 0.6rem 0; }
+
+/* Liens : accent souligné discret, survol plus foncé. */
+a {
+  color: var(--nb-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+a:hover { color: var(--nb-accent-dark); }
 
 /* Code */
 code, pre, kbd, samp {
-  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
-  font-size: 0.85em;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
+    "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+code {
+  background: rgba(135, 131, 120, 0.15);
+  color: var(--nb-code-inline);
+  border-radius: 4px;
+  padding: 0.12em 0.35em;
+  font-size: 0.875em;
 }
 pre {
   background: var(--nb-code-bg);
-  border: 1px solid #e5e7eb;
-  border-radius: 4px;
-  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--nb-rule);
+  border-radius: 8px;
+  padding: 0.9rem 1.1rem;
   overflow-x: auto;
+  line-height: 1.55;
+  margin: 1rem 0;
 }
-code { background: var(--nb-code-bg); border-radius: 3px; padding: 0.1em 0.3em; }
-pre code { background: none; padding: 0; }
+pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.85rem;
+}
 
-/* Tableaux : trame booktabs (règle forte haut/bas, fine sous l'en-tête) */
+/* Tableaux : en-tête discret, zébration très légère, aucun cadre lourd. */
 table {
   border-collapse: collapse;
   width: 100%;
   margin: 1rem 0;
-  border-top: 1.5pt solid var(--nb-ink);
-  border-bottom: 1.5pt solid var(--nb-ink);
+  font-size: 0.95rem;
 }
 thead th {
-  border-bottom: 0.6pt solid var(--nb-rule);
-  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid #d3d1cb;
+  padding: 0.4rem 0.6rem;
   text-align: left;
-  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  font-weight: 600;
+  color: var(--nb-muted);
 }
 tbody td {
-  padding: 0.3rem 0.5rem;
-  border-bottom: 0.4pt solid #e5e7eb;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--nb-rule);
 }
+tbody tr:nth-child(even) { background: #fafaf9; }
 tbody tr:last-child td { border-bottom: none; }
 caption {
   caption-side: top;
@@ -84,36 +125,65 @@ caption {
   padding-bottom: 0.3rem;
 }
 
-/* Admonitions : <div class="admonition info|warning|danger|tip"> */
+/* Citations : filet gauche, texte atténué. */
+blockquote {
+  margin: 1rem 0;
+  padding: 0.1rem 0 0.1rem 1em;
+  border-left: 3px solid #d3d1cb;
+  color: var(--nb-muted);
+}
+
+/* Admonitions : <div class="admonition info|warning|danger|tip">.
+ * Fonds teintés doux, filet coloré à gauche, titre en petites capitales. */
 .admonition {
   border-left: 3px solid;
-  border-radius: 3px;
-  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  padding: 0.7rem 1rem;
   margin: 1rem 0;
 }
 .admonition::before {
   display: block;
-  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
-  font-weight: bold;
-  font-size: 0.85rem;
-  margin-bottom: 0.2rem;
+  font-weight: 700;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.25rem;
 }
-.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 7%, #fff); }
+.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 8%, #fff); }
 .admonition.info::before    { content: "Information"; color: var(--nb-info); }
-.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 7%, #fff); }
+.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 8%, #fff); }
 .admonition.warning::before { content: "Attention";   color: var(--nb-warning); }
-.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 7%, #fff); }
+.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 8%, #fff); }
 .admonition.danger::before  { content: "Danger";      color: var(--nb-danger); }
-.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 7%, #fff); }
+.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 8%, #fff); }
 .admonition.tip::before     { content: "Astuce";      color: var(--nb-tip); }
 
-/* Math : rendu brut \( ... \) (pas de MathJax en Phase 1) */
+/* Listes : puces et numéros teintés d'accent. */
+ul, ol { padding-left: 1.5rem; }
+li { margin: 0.25rem 0; }
+ul { list-style-type: disc; }
+ul ul { list-style-type: circle; }
+ul ul ul { list-style-type: square; }
+::marker { color: var(--nb-accent); }
+
+/* Séparateur horizontal : filet discret. */
+hr {
+  border: none;
+  border-top: 1px solid var(--nb-rule);
+  margin: 2rem 0;
+}
+
+/* Math : rendu brut \( ... \) (pas de MathJax) — espacement aéré. */
 .math.display { margin: 0.8rem 0; }
 
-/* Images */
-img { max-width: 100%; height: auto; }
+/* Images : pleine largeur contenue, coins arrondis. */
+img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
 figure { margin: 1rem 0; }
-figcaption { color: var(--nb-muted); font-size: 0.85em; }
+figcaption { color: var(--nb-muted); font-size: 0.85em; margin-top: 0.3rem; }
 
 /* Listes de tâches */
-input[type="checkbox"] { margin-right: 0.4em; }
+input[type="checkbox"] { margin-right: 0.4em; accent-color: var(--nb-accent); }

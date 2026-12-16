@@ -261,6 +261,19 @@ e2e("rendu HTML de reference.md", () => {
     }
   });
 
+  it("injecte le CSS d'aperçu : admonitions arrondies, pleine largeur", () => {
+    // Plusieurs blocs <style> possibles (template pandoc + preview.css du
+    // worker) : on isole celui qui porte les admonitions.
+    const style = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+      .map((m) => m[1] ?? "")
+      .find((s) => s.includes(".admonition.info")) ?? "";
+    expect(style).toContain(".admonition.info");
+    expect(style).toMatch(/\.admonition\s*\{[\s\S]*?border-radius/);
+    // Pleine largeur de l'iframe : le body ne porte aucun contraint max-width.
+    const bodyBlock = style.match(/body\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(bodyBlock).not.toContain("max-width");
+  });
+
   it("alias de la syntaxe du template : note→info, important→danger", () => {
     // `::: note` previewe comme une info, `::: important` comme un danger :
     // deux occurrences de chaque classe (contractuel + alias).
