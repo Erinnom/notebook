@@ -17,6 +17,8 @@ import type {
   DocumentList,
   DocumentMeta,
   HealthResponse,
+  Project,
+  ProjectSummary,
   RenderAccepted,
   RenderRequest,
   RenderStatus,
@@ -65,16 +67,36 @@ export const api = {
     return apiRequest<User>('/api/auth/me', { signal });
   },
 
+  // ------------------------------------------------------------ projects
+  /** Mes projets (décision D16) — tri : modification décroissante (server). */
+  listProjects(signal?: AbortSignal): Promise<{ items: ProjectSummary[] }> {
+    return apiRequest<{ items: ProjectSummary[] }>('/api/projects', { signal });
+  },
+
+  createProject(body: { name: string }, signal?: AbortSignal): Promise<Project> {
+    return apiRequest<Project>('/api/projects', { method: 'POST', body, signal });
+  },
+
+  renameProject(id: string, name: string, signal?: AbortSignal): Promise<Project> {
+    return apiRequest<Project>(`/api/projects/${enc(id)}`, { method: 'PATCH', body: { name }, signal });
+  },
+
+  /** Suppression d'un projet (204) — les documents sont réaffectés, jamais
+   *  supprimés (server, décision D16). */
+  deleteProject(id: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/projects/${enc(id)}`, { method: 'DELETE', signal });
+  },
+
   // ------------------------------------------------------------ documents
   listDocuments(
-    params: { q?: string; cursor?: string; limit?: number } = {},
+    params: { q?: string; projectId?: string; cursor?: string; limit?: number } = {},
     signal?: AbortSignal,
   ): Promise<DocumentList> {
     return apiRequest<DocumentList>(`/api/documents${query(params)}`, { signal });
   },
 
   createDocument(
-    body: { title?: string; markdown?: string } = {},
+    body: { title?: string; markdown?: string; projectId?: string } = {},
     signal?: AbortSignal,
   ): Promise<Document> {
     return apiRequest<Document>('/api/documents', { method: 'POST', body, signal });
@@ -84,10 +106,16 @@ export const api = {
     return apiRequest<Document>(`/api/documents/${enc(id)}`, { signal });
   },
 
-  updateDocument(id: string, title: string, signal?: AbortSignal): Promise<Document> {
+  /** Renommage (titre) ET/OU déplacement vers un autre projet (D16) — au
+   *  moins un champ (le server refuse un corps vide). */
+  updateDocument(
+    id: string,
+    body: { title?: string; projectId?: string },
+    signal?: AbortSignal,
+  ): Promise<Document> {
     return apiRequest<Document>(`/api/documents/${enc(id)}`, {
       method: 'PATCH',
-      body: { title },
+      body,
       signal,
     });
   },

@@ -46,6 +46,7 @@ import { GuestPage } from '../src/pages/GuestPage';
 
 const DOC_CURRENT = { id: '11111111-1111-4111-8111-111111111111', title: 'Doc courant', updatedAt: '2026-12-16T10:00:00.000Z' };
 const DOC_OTHER = { id: '22222222-2222-4222-8222-222222222222', title: 'Doc autre', updatedAt: '2026-12-15T10:00:00.000Z' };
+const PROJECT_ID = '44444444-4444-4444-8444-444444444444';
 const ASSET = {
   id: '33333333-3333-4333-8333-333333333333',
   filename: 'photo.png',
@@ -200,6 +201,23 @@ describe('TreeSidebar — utilisateur authentifié', () => {
     fireEvent.click(screen.getByTestId(`tree-doc-${DOC_OTHER.id}`));
     await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe(`/doc/${DOC_OTHER.id}`));
     expect(api.listDocuments).toHaveBeenCalled();
+  });
+
+  it('projectId : le listing des documents est FILTRÉ par le projet ouvert (D16)', async () => {
+    renderSidebar({
+      showDocuments: true,
+      canInsert: true,
+      onInsert: vi.fn(),
+      projectId: PROJECT_ID,
+    });
+    await waitFor(() =>
+      expect(api.listDocuments).toHaveBeenCalledWith({ projectId: PROJECT_ID }, expect.anything()),
+    );
+  });
+
+  it('projectId null (document hérité non rattaché) : listing sans filtre', async () => {
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn(), projectId: null });
+    await waitFor(() => expect(api.listDocuments).toHaveBeenCalledWith({}, expect.anything()));
   });
 
   it('liste les images (vignette, nom, mémo) ; clic = insertion au curseur', async () => {

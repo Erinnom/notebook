@@ -94,12 +94,15 @@ test.describe('parcours utilisateur complet', () => {
     expect(csrfCookie).toBeTruthy();
     expect(csrfCookie!.value.length).toBeGreaterThan(0);
 
-    await expect(page.getByRole('heading', { name: 'Mes documents' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Mes Projets' })).toBeVisible();
   });
 
   test('b) création d\'un document → l\'éditeur s\'ouvre', async () => {
     const page = await state.aliceContext!.newPage();
+    // « Mes Projets » → ouverture du projet par défaut → « Nouveau document ».
     await page.goto('/dashboard');
+    await page.locator('[data-testid="project-list"] a').first().click();
+    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await page.getByRole('button', { name: 'Nouveau document' }).click();
     await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     state.docId = new URL(page.url()).pathname.split('/').pop()!;
@@ -278,8 +281,11 @@ test.describe('parcours utilisateur complet', () => {
   test('g) export PDF via l\'UI (10 pages) + aperçu fidèle pdfjs canvas', async () => {
     const page = await state.aliceContext!.newPage();
 
-    // Nouveau document contenant la fixture 10 pages (pasted via le presse-papier).
+    // Nouveau document contenant la fixture 10 pages (pasted via le presse-papier) :
+    // « Mes Projets » → projet par défaut → « Nouveau document ».
     await page.goto('/dashboard');
+    await page.locator('[data-testid="project-list"] a').first().click();
+    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await page.getByRole('button', { name: 'Nouveau document' }).click();
     await expect(page).toHaveURL(/\/doc\//, { timeout: 30_000 });
     const docId = new URL(page.url()).pathname.split('/').pop()!;

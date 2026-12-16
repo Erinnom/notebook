@@ -34,8 +34,28 @@ export interface DocumentMeta {
 /** components/schemas/Document (DocumentMeta + champs détaillés) */
 export interface Document extends DocumentMeta {
   ownerId?: string;
+  /** Projet de rattachement (décision D16) — null pour des données
+   *  antérieures à la migration 002 non rattachées. */
+  projectId?: string | null;
   shareCount?: number;
   latestPdfJobId?: string | null;
+}
+
+/** components/schemas/Project */
+export interface Project {
+  id: string;
+  name: string;
+  createdAt?: string;
+  updatedAt: string;
+}
+
+/** components/schemas/ProjectSummary — listing `GET /api/projects`
+ *  (tri : modification décroissante côté server). */
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  documentCount: number;
+  updatedAt: string;
 }
 
 /** Réponse paginée GET /api/documents */

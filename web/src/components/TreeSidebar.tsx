@@ -10,7 +10,9 @@
  *   (`useTreeOpen` mémorise l'état en localStorage ; défaut OUVERT sur
  *   viewport ≥ 1280px, fermé en dessous).
  * - Section « Documents » (utilisateurs authentifiés seulement) : première
- *   page de `listDocuments` ; clic = navigation, document courant surligné.
+ *   page de `listDocuments` FILTRÉE par le projet du document ouvert
+ *   (`projectId`, décision D16 — aucun écrasement inter-projets) ; clic =
+ *   navigation, document courant surligné.
  * - Section « Images » : `listDocumentAssets` (openapi listDocumentAssets) ;
  *   vignette via fetch (mécanisme `fetchAssetImage` — jeton pour l'invité) ;
  *   clic = insertion `![nom](asset:<id>)` au curseur si le partage/la session
@@ -93,6 +95,12 @@ export interface TreeSidebarProps {
   documentId: string;
   /** Utilisateur authentifié : section « Documents » + navigation au clic. */
   showDocuments: boolean;
+  /**
+   * Projet du document ouvert (décision D16) : la section « Documents » ne
+   * liste QUE les documents de ce projet — aucun écrasement inter-projets.
+   * `null`/absent (document hérité non rattaché) : listing sans filtre.
+   */
+  projectId?: string | null;
   /** Jeton de partage (invité) — listing des images + vignettes. */
   shareToken?: string;
   /** Insertion autorisée (propriétaire ou partage écriture) ; sinon clic = copie. */
@@ -107,6 +115,7 @@ export interface TreeSidebarProps {
 export function TreeSidebar({
   documentId,
   showDocuments,
+  projectId,
   shareToken,
   canInsert,
   onInsert,
@@ -119,11 +128,14 @@ export function TreeSidebar({
   const [error, setError] = useState<string | null>(null);
 
   // ---- liste des documents (première page, utilisateurs seulement) --------
+  // Filtre par projet (D16) : seuls les documents du projet du document
+  // ouvert sont listés ; `projectId` null (document hérité non rattaché) →
+  // listing sans filtre (comportement antérieur).
   useEffect(() => {
     if (!showDocuments) return undefined;
     const controller = new AbortController();
     void api
-      .listDocuments({}, controller.signal)
+      .listDocuments(projectId ? { projectId } : {}, controller.signal)
       .then((list) => {
         if (!controller.signal.aborted) setDocuments(list.items);
       })
@@ -132,7 +144,7 @@ export function TreeSidebar({
         if (!controller.signal.aborted) setDocuments([]);
       });
     return () => controller.abort();
-  }, [showDocuments]);
+  }, [showDocuments, projectId]);
 
   // ---- liste des images du document ouvert --------------------------------
   // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion

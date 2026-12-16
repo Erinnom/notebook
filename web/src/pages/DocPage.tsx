@@ -23,7 +23,7 @@ import type { Awareness } from 'y-protocols/awareness';
 
 import { api } from '../api';
 import { ApiError, errorMessage } from '../api/client';
-import type { Document, RenderRequest } from '../api/types';
+import type { Document, ProjectSummary, RenderRequest } from '../api/types';
 import { useAuth } from '../auth';
 import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
@@ -59,6 +59,9 @@ export function DocPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [titleError, setTitleError] = useState<string | null>(null);
+  /** Projets de l'utilisateur (décision D16) : fil d'Ariane + « Déplacer vers… ». */
+  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const [moving, setMoving] = useState(false);
   /** Corps du document (Y.Text) — SANS frontmatter (les paramètres sont ailleurs). */
   const [body, setBody] = useState('');
   /** Paramètres (Y.Map `meta`, clé `yaml`, sans délimiteurs) — null si aucun. */
@@ -96,6 +99,21 @@ export function DocPage() {
       controller.abort();
     };
   }, [id]);
+
+  // ---- projets de l'utilisateur (fil d'Ariane + déplacement, D16) ---------
+  useEffect(() => {
+    if (!user) return undefined;
+    const controller = new AbortController();
+    void api
+      .listProjects(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setProjects(list.items);
+      })
+      .catch(() => {
+        // Non bloquant : le sélecteur de déplacement restera masqué.
+      });
+    return () => controller.abort();
+  }, [user]);
 
   // ---- bundle Yjs (StrictMode-safe : créé/détruit dans l'effet) ----------
   useEffect(() => {
@@ -199,6 +217,11 @@ export function DocPage() {
   // ---- lecture seule (défensive) ------------------------------------------
   const readOnly = Boolean(doc?.ownerId && user && doc.ownerId !== user.id);
 
+  // ---- projet du document (fil d'Ariane — décision D16) --------------------
+  // `null` pour un document hérité non rattaché (project_id NULL) : le fil
+  // d'Ariane se réduit alors à « Projets › <document> ».
+  const currentProject = doc?.projectId ? projects?.find((project) => project.id === doc.projectId) ?? null : null;
+
   // ---- adapter de rendu (utilisateur) --------------------------------------
   const renderApi = useMemo<RenderApi>(
     () => ({
@@ -230,13 +253,32 @@ export function DocPage() {
     }
     setTitleError(null);
     try {
-      const updated = await api.updateDocument(doc.id, next);
+      const updated = await api.updateDocument(doc.id, { title: next });
       setDoc(updated);
     } catch (error) {
       setTitleError(errorMessage(error));
       setTitle(doc.title);
     }
   }, [doc, title]);
+
+  // ---- déplacement vers un autre projet (PATCH projectId — D16) ------------
+  const handleMove = useCallback(
+    async (projectId: string): Promise<void> => {
+      if (!doc || projectId === '' || projectId === doc.projectId) return;
+      setMoving(true);
+      try {
+        const updated = await api.updateDocument(doc.id, { projectId });
+        setDoc(updated);
+        const target = projects?.find((project) => project.id === projectId);
+        push(`Document déplacé vers « ${target?.name ?? 'le projet choisi'} ».`);
+      } catch (error) {
+        push(errorMessage(error));
+      } finally {
+        setMoving(false);
+      }
+    },
+    [doc, projects, push],
+  );
 
   // ---- export PDF ------------------------------------------------------------
   const handleExportPdf = useCallback(async (): Promise<void> => {
@@ -303,7 +345,7 @@ export function DocPage() {
       <main className="nb-page">
         <ErrorNotice message={loadError} />
         <Link to="/dashboard" className="nb-btn" style={{ marginTop: '0.75rem' }}>
-          Retour au tableau de bord
+          Retour à mes projets
         </Link>
       </main>
     );
@@ -319,6 +361,22 @@ export function DocPage() {
 
   return (
     <main className="nb-page nb-page--doc">
+      <nav className="nb-breadcrumb" aria-label="Fil d'Ariane" data-testid="doc-breadcrumb">
+        <Link to="/dashboard">Projets</Link>
+        {currentProject ? (
+          <>
+            <span aria-hidden="true"> › </span>
+            <Link to={`/projects/${currentProject.id}`} data-testid="doc-breadcrumb-project">
+              {currentProject.name}
+            </Link>
+          </>
+        ) : null}
+        <span aria-hidden="true"> › </span>
+        <span aria-current="page" data-testid="doc-breadcrumb-title">
+          {doc.title}
+        </span>
+      </nav>
+
       <div className="nb-row" style={{ marginBottom: '0.5rem' }}>
         <input
           className="nb-doc-title"
@@ -341,6 +399,24 @@ export function DocPage() {
             minWidth: '200px',
           }}
         />
+        {!readOnly && projects !== null && projects.length > 0 ? (
+          <select
+            id="move-document"
+            className="nb-move-select"
+            aria-label="Déplacer vers…"
+            data-testid="move-document"
+            value=""
+            disabled={moving}
+            onChange={(event) => void handleMove(event.target.value)}
+          >
+            <option value="">Déplacer vers…</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <span className="nb-spacer" />
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
@@ -384,6 +460,7 @@ export function DocPage() {
           <TreeSidebar
             documentId={id}
             showDocuments
+            projectId={doc.projectId}
             canInsert={!readOnly}
             onInsert={insertImage}
             refreshToken={assetsRefresh}

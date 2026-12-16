@@ -4,7 +4,8 @@
  * - `/`            → redirect /dashboard
  * - `/login`       → connexion (publique)
  * - `/register`    → inscription (publique)
- * - `/dashboard`   → liste des documents (session requise)
+ * - `/dashboard`   → « Mes Projets » (session requise, décision D16)
+ * - `/projects/:id`→ documents d'un projet (session requise)
  * - `/doc/:id`     → éditeur + aperçus (session requise)
  * - `/share/:id`   → gestion des partages (session requise)
  * - `/s/:token`    → accès invité par lien (public)
@@ -17,11 +18,12 @@ import { createBrowserRouter, Navigate } from 'react-router';
 
 import { RequireAuth } from './auth';
 import { AppShell } from './components/AppShell';
-import { DashboardPage } from './pages/DashboardPage';
 import { DocPage } from './pages/DocPage';
 import { GuestPage } from './pages/GuestPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { ProjectPage } from './pages/ProjectPage';
+import { ProjectsPage } from './pages/ProjectsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ShareManagePage } from './pages/ShareManagePage';
 
@@ -36,7 +38,15 @@ export const router = createBrowserRouter([
         path: 'dashboard',
         element: (
           <RequireAuth>
-            <DashboardPage />
+            <ProjectsPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'projects/:id',
+        element: (
+          <RequireAuth>
+            <ProjectPage />
           </RequireAuth>
         ),
       },
