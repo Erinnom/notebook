@@ -24,6 +24,7 @@ import * as Y from 'yjs';
 import { cmPositionToYjsOffset, setLocalPresence } from '../collab/ydoc';
 import { markdownExtensions } from './markdown';
 import { remoteCursorLabels } from './cursors';
+import { useTheme } from '../theme';
 
 /** Throttle de la publication de présence (pas de spam à chaque frappe). */
 const PRESENCE_THROTTLE_MS = 100;
@@ -40,19 +41,139 @@ export interface MarkdownEditorProps {
 }
 
 /**
- * Thème « rendu proche d'un éditeur vim » (brief utilisateur 2026-12-16) :
- * fond de terminal sombre, MONOSPACE uniforme (une seule taille pour tout —
- * coloration, pas mise en page), coloration syntaxique dans l'esprit des
- * schémas classiques de vim-markdown (titres bleus gras, emphase italique
- * jaune pâle, code orange, citations vertes comme des commentaires, liens
- * bleus soulignés), curseur bloc, goutter de numéros discret. Aucune mise en
- * page : pas de tailles graduées de titres (un seul gabarit gras), pas de
- * panneaux de code, pas de filets, pas d'espacements spéciaux.
- * Les classes `nb-md-*` portent la coloration (voir editor/markdown.ts —
- * `simpleHighlightStyle` émet ces classes) ; l'ordre des specs suit celui du
+ * Thème éditeur du thème CLAIR de l'app — « éditeur simple sans mise en page »
+ * (brief 2026-12-16, commit ac3c10f) : typographie uniforme, police système
+ * sans-serif, coloration MINIMALE via les classes `nb-md-*` (voir
+ * editor/markdown.ts — `simpleHighlightStyle` émet ces classes, IDENTIQUES
+ * dans les deux thèmes : seules les valeurs de couleurs changent). AUCUNE
+ * mise en page : pas de tailles graduées de titres, pas de panneaux de code,
+ * pas de filets, pas d'espacements spéciaux. L'ordre des specs suit celui du
  * HighlightStyle : en cas de conflit, la spec la plus BASSE l'emporte
  * (`nb-md-fence` réinitialise le style de code inline à l'intérieur des
  * blocs clôturés).
+ */
+const lightEditorTheme = EditorView.theme({
+  '&': {
+    backgroundColor: 'var(--nb-surface)',
+    color: 'var(--nb-text)',
+    fontSize: '1rem',
+  },
+  '.cm-content': {
+    fontFamily: 'var(--nb-font)',
+    padding: '1.25rem 2rem',
+    lineHeight: '1.7',
+    caretColor: 'var(--nb-accent)',
+  },
+  '.cm-line': {
+    padding: '0',
+  },
+  '.cm-selectionBackground': {
+    backgroundColor: 'color-mix(in srgb, var(--nb-accent) 16%, transparent)',
+  },
+  '& ::selection': {
+    backgroundColor: 'color-mix(in srgb, var(--nb-accent) 16%, transparent)',
+  },
+  // Ligne active : pas de surlignage (éditeur sobre).
+  '.cm-activeLine': {
+    backgroundColor: 'transparent',
+  },
+  '.cm-activeLineGutter': {
+    backgroundColor: 'transparent',
+  },
+  '.cm-gutters': {
+    backgroundColor: 'var(--nb-surface)',
+    borderRight: 'none',
+    color: 'var(--nb-text-muted)',
+    fontSize: '0.72rem',
+  },
+  '&.cm-focused': {
+    outline: 'none',
+  },
+
+  /* Coloration minimale — coloration, pas mise en page. */
+  '.nb-md-heading': {
+    fontWeight: '700',
+  },
+  '.nb-md-strong': {
+    fontWeight: '700',
+  },
+  '.nb-md-emphasis': {
+    fontStyle: 'italic',
+  },
+  '.nb-md-strikethrough': {
+    textDecoration: 'line-through',
+  },
+  '.nb-md-link': {
+    color: 'var(--nb-accent)',
+    textDecoration: 'underline',
+    textUnderlineOffset: '2px',
+    textDecorationThickness: '1px',
+  },
+  '.nb-md-url': {
+    color: 'var(--nb-text-muted)',
+  },
+  /* Code : inline teinté (fond doux, texte rouge sombre, mono). */
+  '.nb-md-code': {
+    fontFamily: 'var(--nb-font-mono)',
+    fontSize: '0.88em',
+    color: 'var(--nb-danger)',
+    backgroundColor: 'color-mix(in srgb, var(--nb-text) 7%, transparent)',
+    borderRadius: '4px',
+    padding: '0.1em 0.3em',
+  },
+  /* Bloc clôturé : mono neutre, style inline réinitialisé. Le corps d'un
+     bloc clôturé est un nœud CodeText (enfant de FencedCode) tagué
+     `monospace` : il hérite de .nb-md-code même si le parent porte
+     special(monospace) — les tags ne s'héritent pas aux enfants. La
+     réinitialisation se fait donc par descendance (spécificité 0-2-0,
+     gagnante sur .nb-md-code quel que soit l'ordre du CSS). */
+  '.nb-md-fence': {
+    fontFamily: 'var(--nb-font-mono)',
+    backgroundColor: 'transparent',
+    color: 'var(--nb-text)',
+    borderRadius: '0',
+    padding: '0',
+  },
+  '.nb-md-fence .nb-md-code': {
+    backgroundColor: 'transparent',
+    color: 'var(--nb-text)',
+    borderRadius: '0',
+    padding: '0',
+  },
+  /* Citations : texte atténué (pas de filet). Listes : seuls les marqueurs
+     (- , 1.) sont accentués, pas le texte. */
+  '.nb-md-quote': {
+    color: 'var(--nb-text-muted)',
+  },
+  '.nb-md-list-marker': {
+    color: 'var(--nb-accent)',
+    fontWeight: '600',
+  },
+  /* Ponctuation de markup et métadonnées : atténuées (lisibilité). */
+  '.nb-md-mark': {
+    color: 'var(--nb-text-muted)',
+  },
+  '.nb-md-meta': {
+    color: 'var(--nb-text-muted)',
+    fontStyle: 'italic',
+  },
+  '.nb-md-hr': {
+    color: 'var(--nb-text-muted)',
+  },
+});
+
+/**
+ * Thème éditeur du thème SOMBRE de l'app — « rendu proche d'un éditeur vim »
+ * (brief utilisateur 2026-12-16, commit ff491c5) : fond de terminal sombre,
+ * MONOSPACE uniforme (une seule taille pour tout — coloration, pas mise en
+ * page), coloration syntaxique dans l'esprit des schémas classiques de
+ * vim-markdown (titres bleus gras, emphase italique jaune pâle, code orange,
+ * citations vertes comme des commentaires, liens bleus soulignés), curseur
+ * bloc, goutter de numéros discret. Aucune mise en page : pas de tailles
+ * graduées de titres (un seul gabarit gras), pas de panneaux de code, pas de
+ * filets, pas d'espacements spéciaux. Les classes `nb-md-*` sont IDENTIQUES à
+ * celles du thème clair (voir editor/markdown.ts) ; seules les valeurs de
+ * couleurs changent.
  */
 const VIM_BG = '#101216';
 const VIM_FG = '#d6d6d4';
@@ -63,7 +184,7 @@ const VIM_CODE = '#d7875f';
 const VIM_LINK = '#87afff';
 const VIM_COMMENT = '#87af87';
 
-const editorTheme = EditorView.theme({
+const darkEditorTheme = EditorView.theme({
   '&': {
     backgroundColor: VIM_BG,
     color: VIM_FG,
@@ -187,6 +308,9 @@ export function MarkdownEditor({
   onContentChange,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // Le thème éditeur suit le thème de l'app (store module-level, voir
+  // src/theme.ts) : clair → « éditeur simple » sobre, sombre → « vim ».
+  const { theme } = useTheme();
 
   useEffect(() => {
     const host = hostRef.current;
@@ -230,7 +354,7 @@ export function MarkdownEditor({
       EditorView.lineWrapping,
       yCollab(ytext, awareness, { undoManager }),
       remoteCursorLabels(ytext, awareness),
-      editorTheme,
+      theme === 'dark' ? darkEditorTheme : lightEditorTheme,
       EditorState.readOnly.of(readOnly),
       EditorView.editable.of(!readOnly),
       EditorView.updateListener.of((update) => {
@@ -267,9 +391,18 @@ export function MarkdownEditor({
       view = null;
     };
     // La vue est recréée si readOnly change (EditorState.readOnly figé à la
-    // création). ytext/awareness sont stables par document (gérés par
-    // l'appelant) ; onReady/onContentChange doivent être stables (useCallback).
-  }, [readOnly, ytext, awareness, onReady, onContentChange]);
+    // création) ET si le thème de l'app change (le thème éditeur est figé à
+    // la création de la vue). ytext/awareness sont stables par document
+    // (gérés par l'appelant) ; onReady/onContentChange doivent être stables
+    // (useCallback).
+  }, [readOnly, theme, ytext, awareness, onReady, onContentChange]);
 
-  return <div ref={hostRef} className="nb-editor-host" data-readonly={readOnly ? 'true' : 'false'} />;
+  return (
+    <div
+      ref={hostRef}
+      className="nb-editor-host"
+      data-readonly={readOnly ? 'true' : 'false'}
+      data-editor-theme={theme}
+    />
+  );
 }

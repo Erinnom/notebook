@@ -31,6 +31,7 @@ import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { TreeSidebar, useTreeOpen } from '../components/TreeSidebar';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
@@ -269,6 +270,9 @@ export function GuestPage() {
           {readOnly ? 'Lecture seule' : 'Lecture + écriture'} · invité : {pseudo || 'Invité'}
         </span>
         <span className="nb-spacer" style={{ flex: 1 }} />
+        {/* Bascule thème : le bandeau invité est une coque à part (pas
+            d'AppShell) — la bascule est donc dupliquée ici. */}
+        <ThemeToggle />
         <Button
           small
           aria-expanded={treeOpen}

@@ -7,6 +7,7 @@
 import { Link, Outlet, useNavigate } from 'react-router';
 
 import { useAuth } from '../auth';
+import { ThemeToggle } from './ThemeToggle';
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -24,6 +25,9 @@ export function AppShell() {
           Notebook
         </Link>
         <span className="nb-spacer" />
+        {/* Bascule thème clair/sombre : visible pour TOUT le monde (pages
+            publiques comprises — login/register passent par cette coque). */}
+        <ThemeToggle />
         {user ? (
           <>
             <span className="nb-muted" data-testid="topbar-user">

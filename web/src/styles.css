@@ -3,6 +3,7 @@
 /* ------------------------------------------------------------------ */
 
 :root {
+  color-scheme: light;
   --nb-bg: #f6f7f9;
   --nb-surface: #ffffff;
   --nb-border: #d9dce1;
@@ -11,15 +12,56 @@
   --nb-text-muted: #5c6470;
   --nb-accent: #2456a6;
   --nb-accent-hover: #1d4688;
+  --nb-on-accent: #ffffff;
   --nb-danger: #b3261e;
   --nb-danger-bg: #fdecea;
   --nb-ok: #1a7f37;
+  --nb-ok-bg: #e8f5e9;
   --nb-warn-bg: #fff4e5;
+  --nb-warn-border: #d9a13b;
+  --nb-warn-text: #7a5310;
+  --nb-pdf-host-bg: #e9ebee;
   --nb-radius: 6px;
   --nb-font:
     system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --nb-font-mono:
     ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+/* -------------------------------------------------------------------------- */
+/* THÈME SOMBRE (bascule utilisateur 2026-12-16) — activé par l'attribut      */
+/* `data-theme="dark"` sur <html> (posée avant le premier paint par le script */
+/* inline d'index.html, puis par le store src/theme.ts).                      */
+/*                                                                             */
+/* Même language visuel que le thème clair : SEULES les variables changent,   */
+/* toutes les règles existantes les consomment (fonds, surfaces, textes,      */
+/* bordures, avis). Accent éclairci pour le contraste sur fonds sombres, avec */
+/* texte foncé (`--nb-on-accent`) sur les boutons primaires.                  */
+/*                                                                             */
+/* CHOIX ASSUMÉ : l'aperçu rapide HTML reste « papier blanc » dans les deux   */
+/* thèmes (il imite la page imprimée / l'export PDF — commentaire sur         */
+/* `.preview-iframe` plus bas) ; seul l'entourage suit le thème.              */
+/* -------------------------------------------------------------------------- */
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --nb-bg: #101216;
+  --nb-surface: #181b21;
+  --nb-border: #2a2f3a;
+  --nb-border-strong: #3a4150;
+  --nb-text: #d6d6d4;
+  --nb-text-muted: #8b949e;
+  --nb-accent: #6aa1e8;
+  --nb-accent-hover: #8ab6ef;
+  --nb-on-accent: #0c1118;
+  --nb-danger: #e5534b;
+  --nb-danger-bg: #35211f;
+  --nb-ok: #57ab5a;
+  --nb-ok-bg: #16281b;
+  --nb-warn-bg: #322917;
+  --nb-warn-border: #9e7a2f;
+  --nb-warn-text: #e0b45c;
+  --nb-pdf-host-bg: #0b0d10;
 }
 
 * {
@@ -209,7 +251,7 @@ h2 {
 .nb-btn--primary {
   background: var(--nb-accent);
   border-color: var(--nb-accent);
-  color: #fff;
+  color: var(--nb-on-accent);
 }
 
 .nb-btn--primary:hover {
@@ -245,12 +287,12 @@ h2 {
 
 .nb-notice--warn {
   background: var(--nb-warn-bg);
-  border-color: #d9a13b;
-  color: #7a5310;
+  border-color: var(--nb-warn-border);
+  color: var(--nb-warn-text);
 }
 
 .nb-notice--ok {
-  background: #e8f5e9;
+  background: var(--nb-ok-bg);
   border-color: var(--nb-ok);
   color: var(--nb-ok);
 }
@@ -629,6 +671,10 @@ h2 {
 
 /* ------------------------------------------------------------- aperçus */
 
+/* L'aperçu RAPIDE reste « papier blanc » dans les DEUX thèmes (choix assumé :
+   il imite la page imprimée / l'export PDF, qui sont sur fond blanc quel que
+   soit le thème de l'app). Seul l'entourage (panneau, bannière) suit le
+   thème. Idem pour la page PDF de l'aperçu fidèle (`.nb-pdf-page`). */
 .preview-iframe {
   width: 100%;
   height: 100%;
@@ -651,7 +697,7 @@ h2 {
   flex-direction: column;
   gap: 0.75rem;
   align-items: center;
-  background: #e9ebee;
+  background: var(--nb-pdf-host-bg);
 }
 
 .nb-pdf-page {
@@ -692,8 +738,8 @@ h2 {
   padding: 0.35rem 0.75rem;
   font-size: 0.85rem;
   background: var(--nb-warn-bg);
-  border-bottom: 1px solid #d9a13b;
-  color: #7a5310;
+  border-bottom: 1px solid var(--nb-warn-border);
+  color: var(--nb-warn-text);
 }
 
 /* ------------------------------------------------- overlay + panneaux (YAML/image) */

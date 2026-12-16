@@ -1,0 +1,205 @@
+/**
+ * Tests thème clair / sombre (bascule utilisateur 2026-12-16) :
+ * - le store `src/theme.ts` : persistance localStorage (`nb.theme`), valeur
+ *   initiale depuis `prefers-color-scheme` si aucune clé stockée, bascule,
+ *   attribution `data-theme` sur <html> ;
+ * - le bouton `ThemeToggle` : rendu, `aria-pressed`, bascule effective ;
+ * - l'AppShell : le bouton est présent dans la topbar et bascule le thème ;
+ * - l'éditeur : suit le thème de l'app (attribut `data-editor-theme` +
+ *   thème vim injecté en sombre, thème simple en clair).
+ */
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { api } from '../src/api';
+import { AuthProvider } from '../src/auth';
+import { AppShell } from '../src/components/AppShell';
+import { ThemeToggle } from '../src/components/ThemeToggle';
+import { createCollabDoc } from '../src/collab/ydoc';
+import { MarkdownEditor } from '../src/editor/MarkdownEditor';
+import { resetTheme, setTheme, THEME_STORAGE_KEY, useTheme } from '../src/theme';
+
+vi.mock('../src/api', () => ({
+  api: {
+    me: vi.fn(),
+  },
+}));
+
+const USER = { id: 'u-1', email: 'a@b.c', pseudo: 'Alice' };
+
+function htmlTheme(): string | null {
+  return document.documentElement.getAttribute('data-theme');
+}
+
+function stubMatchMedia(prefersDark: boolean): void {
+  vi.stubGlobal(
+    'matchMedia',
+    ((query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)' && prefersDark,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia,
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  resetTheme();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('store de thème (src/theme.ts)', () => {
+  it('sans clé stockée : préférence système, sinon clair', () => {
+    stubMatchMedia(false);
+    resetTheme();
+    expect(useThemeSnapshot()).toBe('light');
+    expect(htmlTheme()).toBe('light');
+    // Aucune écriture avant action explicite de l'utilisateur.
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+  });
+
+  it('sans clé stockée : préférence système sombre → sombre', () => {
+    stubMatchMedia(true);
+    resetTheme();
+    expect(useThemeSnapshot()).toBe('dark');
+    expect(htmlTheme()).toBe('dark');
+  });
+
+  it('clé stockée : elle prime sur la préférence système', () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    stubMatchMedia(false);
+    resetTheme();
+    expect(useThemeSnapshot()).toBe('dark');
+    expect(htmlTheme()).toBe('dark');
+  });
+
+  it('toggleTheme : persiste, bascule data-theme et notifie les abonnés', () => {
+    const seen: string[] = [];
+    function Probe() {
+      const { theme } = useTheme();
+      seen.push(theme);
+      return <span data-testid="probe">{theme}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId('probe').textContent).toBe('light');
+
+    // Bascule programmatique : persistance + DOM + re-render de l'abonné.
+    act(() => {
+      setTheme('dark');
+    });
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(htmlTheme()).toBe('dark');
+    act(() => {
+      setTheme('light');
+    });
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(htmlTheme()).toBe('light');
+    expect(seen).toEqual(['light', 'dark', 'light']);
+  });
+});
+
+/** Lit l'instantané du store via un rendu téoin (helper). */
+function useThemeSnapshot(): 'light' | 'dark' {
+  let value: 'light' | 'dark' = 'light';
+  function Reader() {
+    const { theme } = useTheme();
+    value = theme;
+    return null;
+  }
+  render(<Reader />);
+  return value;
+}
+
+describe('ThemeToggle', () => {
+  it('affiche la bascule, l\'état aria-pressed et bascule le thème', () => {
+    render(<ThemeToggle />);
+    const button = screen.getByTestId('theme-toggle');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.getAttribute('aria-label')).toBe('Passer au thème sombre');
+
+    fireEvent.click(button);
+    expect(htmlTheme()).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.getAttribute('aria-label')).toBe('Passer au thème clair');
+
+    fireEvent.click(button);
+    expect(htmlTheme()).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('AppShell', () => {
+  it('affiche le bouton de bascule dans la topbar et bascule le thème', async () => {
+    vi.mocked(api.me).mockResolvedValue(USER);
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<div data-testid="outlet" />} />
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const button = await screen.findByTestId('theme-toggle');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(button);
+    expect(htmlTheme()).toBe('dark');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('MarkdownEditor — thème éditeur', () => {
+  function renderEditor() {
+    // Même bundle que les autres tests éditeur (createCollabDoc : Y.Text +
+    // Awareness complets, requis par yCollab).
+    const bundle = createCollabDoc();
+    return { ...render(<MarkdownEditor ytext={bundle.ytext} awareness={bundle.awareness} />), bundle };
+  }
+
+  it('thème clair : éditeur simple (data-editor-theme="light", pas de fond vim)', () => {
+    const { container } = renderEditor();
+    const host = container.querySelector('.nb-editor-host');
+    expect(host?.getAttribute('data-editor-theme')).toBe('light');
+    const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+    expect(styles).not.toContain('#101216');
+  });
+
+  it('thème sombre : thème « vim » (fond #101216 injecté)', () => {
+    act(() => {
+      setTheme('dark');
+    });
+    const { container } = renderEditor();
+    const host = container.querySelector('.nb-editor-host');
+    expect(host?.getAttribute('data-editor-theme')).toBe('dark');
+    const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+    expect(styles).toContain('#101216');
+  });
+
+  it('bascule du thème app → l\'éditeur suit (vue recréée avec l\'autre thème)', () => {
+    const { container } = renderEditor();
+    expect(container.querySelector('.nb-editor-host')?.getAttribute('data-editor-theme')).toBe('light');
+    act(() => {
+      setTheme('dark');
+    });
+    expect(container.querySelector('.nb-editor-host')?.getAttribute('data-editor-theme')).toBe('dark');
+    act(() => {
+      setTheme('light');
+    });
+    expect(container.querySelector('.nb-editor-host')?.getAttribute('data-editor-theme')).toBe('light');
+  });
+});
