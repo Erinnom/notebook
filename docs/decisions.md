@@ -212,3 +212,45 @@ thème = créer son dossier) ; clé absente ou inconnue → `default` (jamais d'
 Le dossier du thème est utilisé pour `--template`, `--resource-path`, `TEXINPUTS`
 et le montage podman en lecture seule. Coût : un dossier par thème, zéro config.
 HTML inchangé (le thème ne pilote que le PDF ; `preview.css` reste global).
+
+### D15 — Images distantes téléchargées par le serveur au rendu (SSRF borné)
+Le worker n'a pas de réseau sortant (architecture §6) : une image référencée par URL
+dans le markdown serait sinon toujours un placeholder. Le **server** télécharge donc
+les images distantes à l'enqueue du job (`server/src/render/remote-images.ts`) :
+scan du markdown (`![…](https://…)` y compris `<…>` + titre, `<img src="…">`),
+téléchargement borné, stockage comme asset ordinaire, réécriture du markdown **du
+job** en `asset:<id>` (le document stocké et le client gardent leurs URLs ;
+`sourceHash` reste celui du markdown client → dédup inchangée).
+
+- **SSRF** : le server est exposé via Caddy et joint le réseau interne — après
+  résolution DNS, toute adresse privé/boucle/liens-local est rejetée (127.0.0.0/8,
+  10/8, 172.16/12, 192.168/16, 169.254/16, 0.0.0.0/8, ::1, fc00::/7, fe80::/10,
+  formes mappées `::ffff:a.b.c.d` incluses), re-vérifiée à chaque saut de
+  redirection (max 3, ~10 s/saut). Risque résiduel assumé : **DNS rebinding**
+  (vérifier-puis-se-connecter, deux résolutions distinctes possibles) — la
+  mitigation complète (connect-by-IP + Host header) complexifierait le fetch sans
+  rapport bénéfice/coût en v1 ; un hôte résolant en boucle puis en public ne
+  sonde le réseau qu'au second cas.
+- **Types/tailles** : content-type non image refusé (octet-stream toléré, type par
+  défaut de CDN) ; les **magic bytes tranchent** (PNG/JPEG/GIF/WebP, comme l'upload) ;
+  ≤ 5 MiO/image (borne upload), ≤ 50 URLs téléchargées par job (aligné
+  `MAX_IMAGES_PER_DOC` du worker), ≤ 200 images par document (aligné upload).
+- **id déterministe** : préfixe 12 car. de `sha256("<documentId>:<url>")` formaté en
+  UUID. **Divergence par rapport au brief initial** (`sha256(url)` seul) :
+  `assets.id` est une clé primaire **globale** — deux documents référençant la même
+  URL se marcheraient sur l'id, et le fichier est de toute façon stocké par document
+  (`uploads/<document_id>/…`) ; le hash scopé par document rend le cache
+  frappe-frappe (« même document → pas de re-téléchargement ») cohérent avec le
+  schéma. Collision jugée négligeable (48 bits de préfixe).
+- **Tolérance** : tout échec (DNS, SSRF, timeout, statut, type, taille, budget)
+  laisse l'URL telle quelle → placeholder `[image bloquée]` côté worker ; la
+  résolution ne fait **jamais** échouer l'enqueue ni le rendu (log `console.warn`).
+- **Trappes de test** : `REMOTE_IMAGE_ALLOW_HTTP` / `REMOTE_IMAGE_ALLOW_PRIVATE`
+  (défaut false en production : https + adresses publiques uniquement). Le serveur
+  node:http des tests est joint en http sur 127.0.0.1 → les deux flags sont activés
+  par la fixture (`server/test/helpers.ts`) ; le rejet SSRF est couvert par
+  surcharge explicite + tests unitaires de `isPrivateAddress`.
+- Alternative écartée : laisser le front ré-encoder les images en `data:` —
+  paierait le téléchargement à chaque frappe côté client et gonflerait le payload
+  (2 MiB max) ; le cache server par (document, URL) ne re-télécharge qu'à la première
+  référence.

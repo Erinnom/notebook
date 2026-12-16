@@ -35,8 +35,10 @@ JSON (sérialisé par BullMQ). Champs marqués ◈ sont obligatoires.
   "documentId": "b1a4…",            // ◈ uuid
   "format": "pdf",                  // ◈ "pdf" | "html"
   "priority": 2,                    //    1 = aperçu HTML (haute), 2 = PDF fidèle
-  "markdown": "# Titre\n…",        // ◈ source courante (≤ 2 MiB), telle que fournie par le client
-  "sourceHash": "sha256…",          // ◈ hex, SHA-256 de `markdown` (anti-double-rendu, idempotence)
+  "markdown": "# Titre\n…",        // ◈ source courante (≤ 2 MiB) — réécrite par le server : les
+                                    //    images distantes y sont remplacées par asset:<id> (§8)
+  "sourceHash": "sha256…",          // ◈ hex, SHA-256 du `markdown` fourni par le CLIENT (avant
+                                    //    réécriture ; dédup anti-double-rendu, §2 règles)
   "assets": [                       //    manifeste des images référencées (peut être vide)
     { "id": "c3d…", "relPath": "b1a4…/c3d….png", "mime": "image/png", "byteSize": 20480 }
   ],
@@ -55,6 +57,10 @@ Règles :
 - `assets[].relPath` est relatif à la racine `UPLOADS_DIR` ; le worker y accède en
   **lecture seule**. Toute référence `asset:<id>` du markdown dont l'`id` est absent du
   manifeste est remplacée par un signalement « image manquante » (jamais une URL libre).
+- `markdown` du payload ≠ markdown stocké : le server réécrit le markdown DU JOB à
+  l'enqueue (images distantes → `asset:<id>`, §8) ; le document stocké et le client
+  conservent leurs URLs d'origine. `sourceHash` reste le hash du markdown client
+  (c'est lui qui alimente la dédup `findActiveDuplicate`).
 - `priority` : BullMQ traite les priorités basses d'abord → HTML (1) passe devant PDF (2).
 
 ## 3. Valeur de retour (`RenderResult`)
@@ -95,6 +101,9 @@ dans `render_jobs` (via les événements `completed`/`failed` de la file).
 2. **Réécriture des références** : remplacer `asset:<id>` par le chemin relatif de
    l'asset copié (ou le laisser au filtre Lua — voir §6). Les URLs `http(s):`, `data:`
    et chemins absolus présents dans le markdown sont **neutralisés** (filtre sécurité).
+   En temps normal les URLs distantes ont déjà été remplacées par `asset:<id>` par le
+   server à l'enqueue (§8) ; ce filtre ne rattrape que les survivantes (échec de
+   téléchargement, budget d'images dépassé).
 3. **Pandoc** : exécuter pandoc avec les drapeaux du §5 et les filtres du §6.
    - `format:"html"` → sortie `render-results/<jobId>.html` (HTML autonome, images
      inlinées en `data:` URI, CSS d'aperçu inclus).
@@ -207,6 +216,7 @@ les mêmes environnements).
 | `markdown` > `maxInputBytes` | échec immédiat `errorKind:"limits"` |
 | asset manquant/introuvable | placeholder « image manquante », le rendu continue |
 | image > 5 MiB ou trop d'images | les excédentaires deviennent des placeholders |
+| image distante (`https://…`) | résolue par le **server avant l'enqueue** (voir §8.1) ; toute URL restante après échec → placeholder « image bloquée » (`safety.lua`), le rendu continue |
 | pandoc exit ≠ 0 | `errorKind:"pandoc"`, message tronqué (sans stacktrace complète) |
 | xelatex exit ≠ 0 après 3 passes | `errorKind:"latex"`, on inclut les 40 dernières lignes de log (sanitisées) |
 | dépassement `timeoutMs` | hard-kill du processus enfant, `errorKind:"timeout"` |
@@ -217,6 +227,34 @@ les mêmes environnements).
   tronqué à 500 octets, échappé (il sera rejoué tel quel dans l'UI et les logs).
 - Pas de retry côté worker ; BullMQ `attempts: 1` (un contenu hostile ne doit pas être
   rejoué en boucle). Les retries éventuels sont décidés par le server (rare).
+
+### 8.1 Images distantes (résolues par le server à l'enqueue — décision D15)
+
+Le worker n'a **pas de réseau sortant** (§6 architecture) : les images référencées par
+URL dans le markdown (`![…](https://…)` y compris `<…>` + titre, et `<img src="…">`)
+sont téléchargées par le server (`server/src/render/remote-images.ts`) au moment de
+l'enqueue, stockées comme des assets ordinaires
+(`uploads/<document_id>/<asset_id>.<ext>` + ligne `assets`), puis le markdown DU JOB
+est réécrit en `asset:<id>`. Le document stocké n'est jamais réécrit.
+
+- **id d'asset déterministe** : préfixe 12 car. de `sha256("<documentId>:<url>")`
+  (formaté en UUID — `assets.id` est une clé primaire globale, le hash est donc scopé
+  par document) → un asset déjà présent pour le document est réutilisé sans
+  re-téléchargement (l'aperçu frappe-frappe ne re-télécharge pas à chaque frappe).
+- **SSRF borné** : après résolution DNS, les adresses privé/boucle/liens-local sont
+  rejetées (127.0.0.0/8, 10/8, 172.16/12, 192.168/16, 169.254/16, ::1, fc00::/7,
+  fe80::/10) ; re-vérifié à chaque saut de redirection. Risque résiduel de DNS
+  rebinding (vérifier-puis-se-connecter) — cf. D15.
+- **Bornes par image** : ≤ 5 MiO (aligné upload), timeout ~10 s par saut,
+  ≤ 3 redirections, refus si content-type non image ou magic bytes non image
+  (PNG/JPEG/GIF/WebP). **Bornes par job/document** : ≤ 50 URLs téléchargées par job
+  (aligné `MAX_IMAGES_PER_DOC` du worker), ≤ 200 images par document (aligné upload).
+- **Tolérance** : un échec de téléchargement ne fait jamais échouer le rendu —
+  l'URL reste telle quelle dans le markdown du job → placeholder côté worker
+  (`safety.lua`), log côté server.
+- `http:` n'est accepté qu'en configuration (`REMOTE_IMAGE_ALLOW_HTTP`, défaut false ;
+  trappe de test — le serveur node:http des tests est joint en http sur une adresse
+  privée, `REMOTE_IMAGE_ALLOW_PRIVATE` dans le même cas).
 
 ## 9. Variables d'environnement du worker (config, pas secrets)
 

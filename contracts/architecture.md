@@ -72,6 +72,15 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
   expiration/révocation à chaud (voir `contracts/websocket-protocol.md`).
 - **Producteur BullMQ** : met en file les tâches de rendu (`contracts/render-job.md`).
   Le server n'exécute jamais pandoc lui-même.
+- **Résolveur d'images distantes** (décision D15) : à l'enqueue d'un rendu, télécharge
+  les images `https://` référencées dans le markdown (bornes : 5 MiO/image, ~10 s/saut,
+  ≤ 3 redirections, ≤ 50 URLs/job ; contrôle SSRF des adresses résolues), les stocke
+  comme assets (`uploads/<document_id>/…` + ligne `assets`, id déterministe par
+  (document, URL) → réutilisées sans re-téléchargement) et réécrit le markdown DU JOB
+  en `asset:<id>` — le worker n'ayant pas de réseau sortant (§6). Le document stocké
+  n'est jamais réécrit ; un échec de téléchargement laisse l'URL telle quelle
+  (placeholder côté worker) sans faire échouer le rendu
+  (`server/src/render/remote-images.ts`, contrat `render-job.md` §8.1).
 - **Lecteur des résultats** : lit `render-results/<jobId>.{pdf,html}` après achèvement
   de la tâche et les sert au front (ou les copie dans `uploads` pour conservation).
 
@@ -143,8 +152,9 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 1. Frappe → CodeMirror/Yjs (diffusion immédiate aux pairs).
 2. Debounce 250 ms → `POST /api/documents/{id}/render {format:"html"}` (le markdown
    courant est envoyé par le client ; pas de relecture serveur de l'état Yjs).
-3. Le server enregistre la tâche sur la file `render` (priorité 1) ou, selon la
-   mesure Phase 1, la traite en direct (décision D6).
+3. Le server enregistre la tâche sur la file `render` (priorité 1) — après résolution
+   des images distantes du markdown (téléchargement borné + SSRF, décision D15,
+   `render-job.md` §8.1) — ou, selon la mesure Phase 1, la traite en direct (D6).
 4. Le worker exécute `pandoc -t html` + filtres Lua, écrit `render-results/<jobId>.html`.
 5. Le server sert le fichier tel quel (`GET …/renders/{jobId}/result`) : l'assainissement
    vient des filtres Lua du worker + de l'iframe sandboxée à CSP stricte côté front
