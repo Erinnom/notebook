@@ -1,0 +1,328 @@
+/**
+ * Tests de l'arborescence latérale (« Projet » → documents → images) :
+ * TreeSidebar (listing, navigation, surlignage du document courant, clic
+ * image = insertion ou copie selon les droits, bouton « copier » par ligne,
+ * rafraîchissement après upload) et garde invité (GuestPage : section Images
+ * uniquement ; lecture seule → copie ; écriture → insertion au curseur).
+ *
+ * API mockée, MemoryRouter pour la navigation, éditeur CodeMirror réel pour
+ * la garde invité (même pattern que guest.test.tsx).
+ */
+
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/api', () => ({
+  api: {
+    listDocuments: vi.fn(),
+    listDocumentAssets: vi.fn(),
+    fetchAssetImage: vi.fn(),
+    resolveShare: vi.fn(),
+    guestStartRender: vi.fn(),
+    guestRenderStatus: vi.fn(),
+  },
+}));
+
+vi.mock('../src/collab/provider', () => ({
+  createCollabProvider: vi.fn(() => ({
+    on: vi.fn(),
+    off: vi.fn(),
+    destroy: vi.fn(),
+  })),
+}));
+
+import { api } from '../src/api';
+import {
+  assetMarkdown,
+  formatBytes,
+  initialTreeOpen,
+  TREE_OPEN_STORAGE_KEY,
+  TreeSidebar,
+  useTreeOpen,
+  type TreeSidebarProps,
+} from '../src/components/TreeSidebar';
+import { GuestPage } from '../src/pages/GuestPage';
+
+const DOC_CURRENT = { id: '11111111-1111-4111-8111-111111111111', title: 'Doc courant', updatedAt: '2026-12-16T10:00:00.000Z' };
+const DOC_OTHER = { id: '22222222-2222-4222-8222-222222222222', title: 'Doc autre', updatedAt: '2026-12-15T10:00:00.000Z' };
+const ASSET = {
+  id: '33333333-3333-4333-8333-333333333333',
+  filename: 'photo.png',
+  mime: 'image/png',
+  byteSize: 204800,
+  createdAt: '2026-12-16T09:00:00.000Z',
+};
+const ASSET_MARKDOWN = `![photo](asset:${ASSET.id})`;
+
+function renderGuest(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/s/:token" element={<GuestPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+/** Sonde de navigation : expose le pathname courant (test du clic document). */
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="probe">{location.pathname}</span>;
+}
+
+function sidebarElement(
+  props: Omit<TreeSidebarProps, 'documentId'> & { documentId?: string },
+  refreshToken?: number,
+) {
+  const documentId = props.documentId ?? DOC_CURRENT.id;
+  return (
+    <MemoryRouter initialEntries={[`/doc/${documentId}`]}>
+      <Routes>
+        <Route
+          path="/doc/:id"
+          element={
+            <>
+              <TreeSidebar documentId={documentId} {...props} refreshToken={refreshToken} />
+              <LocationProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+function renderSidebar(
+  props: Omit<TreeSidebarProps, 'documentId'> & { documentId?: string },
+  refreshToken?: number,
+) {
+  return render(sidebarElement(props, refreshToken));
+}
+
+/** Bouton d'une ligne image (vignette + nom + mémo) — premier des deux
+ *  boutons de la ligne (le second est « copier »). */
+function assetRowButton(assetId: string): HTMLButtonElement {
+  const row = screen.getByTestId(`tree-asset-${assetId}`);
+  return within(row).getAllByRole('button')[0] as HTMLButtonElement;
+}
+
+beforeEach(() => {
+  vi.mocked(api.listDocuments).mockReset();
+  vi.mocked(api.listDocumentAssets).mockReset();
+  vi.mocked(api.fetchAssetImage).mockReset();
+  vi.mocked(api.resolveShare).mockReset();
+  vi.mocked(api.guestStartRender).mockReset();
+  vi.mocked(api.guestRenderStatus).mockReset();
+  localStorage.clear();
+
+  vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC_CURRENT, DOC_OTHER] });
+  vi.mocked(api.listDocumentAssets).mockResolvedValue([ASSET]);
+  vi.mocked(api.fetchAssetImage).mockResolvedValue(
+    new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }),
+  );
+  vi.mocked(api.guestStartRender).mockResolvedValue({ jobId: 'g-job', status: 'queued', reused: false });
+  vi.mocked(api.guestRenderStatus).mockResolvedValue({ jobId: 'g-job', status: 'running' });
+
+  // Presse-papiers : jsdom ne fournit pas navigator.clipboard.
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    configurable: true,
+    writable: true,
+  });
+});
+
+describe('helpers', () => {
+  it('formatBytes : o / Ko / Mo', () => {
+    expect(formatBytes(512)).toBe('512 o');
+    expect(formatBytes(204800)).toBe('200 Ko');
+    expect(formatBytes(5 * 1024 * 1024)).toBe('5 Mo');
+  });
+
+  it('assetMarkdown : ![nom](asset:<id>) (nom sans extension)', () => {
+    expect(assetMarkdown(ASSET)).toBe(ASSET_MARKDOWN);
+    expect(assetMarkdown({ ...ASSET, filename: 'sans-extension' })).toBe(
+      `![sans-extension](asset:${ASSET.id})`,
+    );
+  });
+
+  it('initialTreeOpen : mémorisé prime ; sinon ouvert si viewport ≥ 1280px', () => {
+    // Stub jsdom (setup.ts) : matchMedia.matches = false → viewport étroit.
+    localStorage.clear();
+    expect(initialTreeOpen()).toBe(false);
+
+    const original = window.matchMedia;
+    const wideMatchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      window.matchMedia = wideMatchMedia;
+      expect(initialTreeOpen()).toBe(true); // défaut OUVERT en viewport large.
+    } finally {
+      window.matchMedia = original;
+    }
+
+    localStorage.setItem(TREE_OPEN_STORAGE_KEY, 'closed');
+    expect(initialTreeOpen()).toBe(false); // mémorisé prime sur la largeur.
+    localStorage.setItem(TREE_OPEN_STORAGE_KEY, 'open');
+    expect(initialTreeOpen()).toBe(true);
+  });
+
+  it('useTreeOpen : la bascule inverse l\'état et le mémorise', () => {
+    localStorage.clear();
+    const { result } = renderHook(() => useTreeOpen());
+    expect(result.current[0]).toBe(false); // viewport étroit (stub) → fermé.
+    act(() => result.current[1]());
+    expect(result.current[0]).toBe(true);
+    expect(localStorage.getItem(TREE_OPEN_STORAGE_KEY)).toBe('open');
+    act(() => result.current[1]());
+    expect(result.current[0]).toBe(false);
+    expect(localStorage.getItem(TREE_OPEN_STORAGE_KEY)).toBe('closed');
+  });
+});
+
+describe('TreeSidebar — utilisateur authentifié', () => {
+  it('liste les documents, surligne le courant, navigue au clic', async () => {
+    const onInsert = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-doc-${DOC_OTHER.id}`)).toBeTruthy());
+    expect(screen.getByText('Doc courant')).toBeTruthy();
+    expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`).getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(screen.getByTestId(`tree-doc-${DOC_OTHER.id}`));
+    await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe(`/doc/${DOC_OTHER.id}`));
+    expect(api.listDocuments).toHaveBeenCalled();
+  });
+
+  it('liste les images (vignette, nom, mémo) ; clic = insertion au curseur', async () => {
+    const onInsert = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+    expect(screen.getByText('photo.png')).toBeTruthy();
+    expect(screen.getByText('PNG · 200 Ko')).toBeTruthy();
+    expect(api.fetchAssetImage).toHaveBeenCalledWith(ASSET.id, expect.objectContaining({}));
+
+    fireEvent.click(assetRowButton(ASSET.id));
+    expect(onInsert).toHaveBeenCalledWith(ASSET_MARKDOWN);
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it('lecture seule : clic image = copie du markdown, aucune insertion', async () => {
+    const onInsert = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: false, onInsert });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+    fireEvent.click(assetRowButton(ASSET.id));
+    expect(onInsert).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(ASSET_MARKDOWN),
+    );
+  });
+
+  it('bouton « copier » par ligne : copie le markdown sans insérer', async () => {
+    const onInsert = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-copy-${ASSET.id}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`tree-copy-${ASSET.id}`));
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(ASSET_MARKDOWN),
+    );
+    expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('section Images vide → message explicite', async () => {
+    vi.mocked(api.listDocumentAssets).mockResolvedValue([]);
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    await waitFor(() => expect(screen.getByTestId('tree-assets-empty')).toBeTruthy());
+    expect(screen.getByTestId('tree-assets-empty').textContent).toBe('Aucune image');
+  });
+
+  it('refreshToken : re-fetch du listing après téléversement', async () => {
+    const view = renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    await waitFor(() => expect(api.listDocumentAssets).toHaveBeenCalledTimes(1));
+    view.rerender(sidebarElement({ showDocuments: true, canInsert: true, onInsert: vi.fn() }, 1));
+    await waitFor(() => expect(api.listDocumentAssets).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('TreeSidebar — garde invité', () => {
+  it('invité : aucune section Documents, section Images présente', async () => {
+    renderSidebar({ showDocuments: false, canInsert: true, shareToken: 'tok-abc', onInsert: vi.fn() });
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+    expect(screen.queryByRole('heading', { name: 'Documents' })).toBeNull();
+    expect(screen.getByRole('heading', { name: /^Images/ })).toBeTruthy();
+    expect(api.listDocuments).not.toHaveBeenCalled();
+    expect(api.listDocumentAssets).toHaveBeenCalledWith(
+      DOC_CURRENT.id,
+      expect.objectContaining({ shareToken: 'tok-abc' }),
+    );
+  });
+});
+
+describe('GuestPage — arborescence', () => {
+  it('invité lecture seule : panneau replié par défaut, bascule, Images seule, clic = copie', async () => {
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      documentId: DOC_CURRENT.id,
+      title: 'Doc partagé',
+      role: 'read',
+    });
+    renderGuest('/s/tok-abc?pseudo=Alice');
+
+    // Le bouton de bascule est présent ; panneau fermé (viewport étroit, stub).
+    await waitFor(() => expect(screen.getByTestId('toggle-tree')).toBeTruthy());
+    expect(screen.getByTestId('toggle-tree').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('tree-sidebar')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('toggle-tree'));
+    expect(screen.getByTestId('tree-sidebar')).toBeTruthy();
+    expect(screen.getByTestId('toggle-tree').getAttribute('aria-expanded')).toBe('true');
+
+    // Listing des images AVEC le jeton de partage.
+    await waitFor(() =>
+      expect(api.listDocumentAssets).toHaveBeenCalledWith(
+        DOC_CURRENT.id,
+        expect.objectContaining({ shareToken: 'tok-abc' }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+
+    // Garde invité : PAS de section Documents.
+    expect(screen.queryByRole('heading', { name: 'Documents' })).toBeNull();
+
+    // Lecture seule : clic image = copie du markdown (pas d'insertion).
+    fireEvent.click(assetRowButton(ASSET.id));
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(ASSET_MARKDOWN),
+    );
+  });
+
+  it('invité en écriture : clic image = insertion au curseur de l\'éditeur', async () => {
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      documentId: DOC_CURRENT.id,
+      title: 'Doc écriture',
+      role: 'write',
+    });
+    const { container } = renderGuest('/s/tok-xyz?pseudo=Bob');
+
+    await waitFor(() => expect(container.querySelector('.cm-content')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('toggle-tree'));
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+
+    fireEvent.click(assetRowButton(ASSET.id));
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')?.textContent).toContain(
+        `![photo](asset:${ASSET.id})`,
+      ),
+    );
+  });
+});

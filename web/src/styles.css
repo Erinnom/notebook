@@ -349,6 +349,176 @@ h2 {
   min-height: 0;
 }
 
+/* Arborescence latérale ouverte : colonne gauche de 240px (éditeur +
+   aperçu conservent leur part). Repliée (classe absente) : retour à la
+   grille 2 colonnes par défaut. Sous 900px, la media query responsive
+   redéfinit `.nb-doc-layout` APRÈS cette règle : empilement single-colonne. */
+.nb-doc-layout--tree {
+  grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* Panneau « Arborescence » : même language visuel que les blocs (.nb-pane),
+   scroll interne, imbrication simple (filet CSS + puces) — pas de tree widget. */
+.nb-tree {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--nb-surface);
+  border: 1px solid var(--nb-border);
+  border-radius: var(--nb-radius);
+  padding: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.nb-tree-root {
+  padding: 0.1rem 0.25rem 0.4rem;
+}
+
+.nb-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-left: 0.35rem;
+  padding-left: 0.7rem;
+  border-left: 1px solid var(--nb-border); /* filet d'imbrication sous « Projet » */
+}
+
+.nb-tree-section {
+  margin: 0;
+  min-width: 0;
+}
+
+.nb-tree-section h3 {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--nb-text-muted);
+  margin: 0 0 0.25rem;
+}
+
+.nb-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nb-tree-empty {
+  color: var(--nb-text-muted);
+  font-size: 0.8rem;
+  font-style: italic;
+  padding: 0.1rem 0.3rem;
+}
+
+/* Ligne document : bouton texte pleine largeur, troncature, surlignage du
+   document courant (aria-current="page"). */
+.nb-tree-doc {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--nb-radius);
+  padding: 0.2rem 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--nb-accent);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-tree-doc:hover {
+  background: var(--nb-bg);
+}
+
+.nb-tree-doc[aria-current='page'] {
+  background: var(--nb-bg);
+  color: var(--nb-text);
+  font-weight: 600;
+}
+
+/* Ligne image : vignette + nom + mémo (mime · taille) + bouton « copier ». */
+.nb-tree-img-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.nb-tree-img {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: 0;
+  border-radius: var(--nb-radius);
+  padding: 0.2rem 0.3rem;
+  font: inherit;
+  text-align: left;
+  color: var(--nb-text);
+  cursor: pointer;
+}
+
+.nb-tree-img:hover {
+  background: var(--nb-bg);
+}
+
+.nb-tree-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 3px;
+  border: 1px solid var(--nb-border);
+  flex-shrink: 0;
+}
+
+.nb-tree-thumb--empty {
+  background: var(--nb-bg);
+}
+
+.nb-tree-img-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nb-tree-img-name {
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-tree-img-meta {
+  font-size: 0.72rem;
+  color: var(--nb-text-muted);
+}
+
+/* Bouton « copier le markdown » : discret (fantôme), par ligne. */
+.nb-tree-copy {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--nb-radius);
+  padding: 0.1rem 0.3rem;
+  font-size: 0.7rem;
+  color: var(--nb-text-muted);
+  cursor: pointer;
+}
+
+.nb-tree-copy:hover {
+  border-color: var(--nb-border);
+  color: var(--nb-text);
+}
+
 .nb-pane {
   display: flex;
   flex-direction: column;
@@ -676,5 +846,10 @@ h2 {
 
   .nb-doc-layout .nb-pane {
     min-height: 340px;
+  }
+
+  /* Panneau arborescence : empilé comme les blocs, hauteur bornée. */
+  .nb-tree {
+    max-height: 40vh;
   }
 }

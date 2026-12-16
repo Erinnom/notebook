@@ -54,6 +54,16 @@ export interface Asset {
   markdownRef?: string;
 }
 
+/** components/schemas/AssetSummary — listing `GET /api/documents/:id/assets`
+ *  (arborescence latérale ; tri création croissant côté server). */
+export interface DocumentAsset {
+  id: string;
+  filename: string;
+  mime: string;
+  byteSize: number;
+  createdAt: string;
+}
+
 /** Rôle d'un partage (components/schemas/Share.role) */
 export type ShareRole = 'read' | 'write';
 

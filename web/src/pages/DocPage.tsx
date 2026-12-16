@@ -36,6 +36,7 @@ import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
+import { TreeSidebar, useTreeOpen } from '../components/TreeSidebar';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -69,6 +70,10 @@ export function DocPage() {
   const [exporting, setExporting] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(false);
+  /** Arborescence latérale : bascule mémorisée + rafraîchissement des images
+   *  après chaque insertion (upload inclus — l'insertion passe par insertImage). */
+  const [treeOpen, toggleTree] = useTreeOpen();
+  const [assetsRefresh, setAssetsRefresh] = useState(0);
   const editorViewRef = useRef<EditorView | null>(null);
 
   // ---- métadonnées --------------------------------------------------------
@@ -267,6 +272,8 @@ export function DocPage() {
       if (!bundle || readOnly) return;
       // Insertion au curseur via la chaîne Yjs (collaborative, persistante).
       insertMarkdownAtCursor(bundle.ytext, editorViewRef.current, imageMarkdown);
+      // Rafraîchit l'arborescence : un téléversement vient d'ajouter un asset.
+      setAssetsRefresh((count) => count + 1);
     },
     [bundle, readOnly],
   );
@@ -338,6 +345,15 @@ export function DocPage() {
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
+        <Button
+          small
+          aria-expanded={treeOpen}
+          aria-controls="tree-sidebar"
+          onClick={toggleTree}
+          data-testid="toggle-tree"
+        >
+          Arborescence
+        </Button>
         {!readOnly ? (
           <>
             <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
@@ -363,7 +379,20 @@ export function DocPage() {
         <ErrorNotice message="Lecture seule — ce document ne vous appartient pas." kind="warn" />
       ) : null}
 
-      <div className="nb-doc-layout">
+      <div className={`nb-doc-layout${treeOpen ? ' nb-doc-layout--tree' : ''}`}>
+        {treeOpen ? (
+          <TreeSidebar
+            documentId={id}
+            showDocuments
+            canInsert={!readOnly}
+            onInsert={insertImage}
+            refreshToken={assetsRefresh}
+            onCopied={(ok) =>
+              push(ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.')
+            }
+          />
+        ) : null}
+
         <section className="nb-pane" aria-label="Éditeur Markdown">
           <div className="nb-pane-header">
             <strong>Markdown</strong>

@@ -31,6 +31,7 @@ import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
+import { TreeSidebar, useTreeOpen } from '../components/TreeSidebar';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -54,6 +55,10 @@ export function GuestPage() {
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
   const [yamlOpen, setYamlOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(false);
+  /** Arborescence latérale (section Images uniquement pour l'invité) :
+   *  bascule mémorisée + rafraîchissement des images après une insertion. */
+  const [treeOpen, toggleTree] = useTreeOpen();
+  const [assetsRefresh, setAssetsRefresh] = useState(0);
   const editorViewRef = useRef<EditorView | null>(null);
 
   // ---- résolution du lien (public) ----------------------------------------
@@ -184,6 +189,8 @@ export function GuestPage() {
     (imageMarkdown: string): void => {
       if (!bundle) return;
       insertMarkdownAtCursor(bundle.ytext, editorViewRef.current, imageMarkdown);
+      // Rafraîchit l'arborescence : un téléversement vient d'ajouter un asset.
+      setAssetsRefresh((count) => count + 1);
     },
     [bundle],
   );
@@ -262,6 +269,15 @@ export function GuestPage() {
           {readOnly ? 'Lecture seule' : 'Lecture + écriture'} · invité : {pseudo || 'Invité'}
         </span>
         <span className="nb-spacer" style={{ flex: 1 }} />
+        <Button
+          small
+          aria-expanded={treeOpen}
+          aria-controls="tree-sidebar"
+          onClick={toggleTree}
+          data-testid="toggle-tree"
+        >
+          Arborescence
+        </Button>
         {!readOnly ? (
           <>
             <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
@@ -282,7 +298,21 @@ export function GuestPage() {
             ne scrolle pas). */}
         <main className="nb-page nb-page--doc">
           <ToastStack toasts={toasts} onDismiss={dismiss} />
-          <div className="nb-doc-layout">
+          <div className={`nb-doc-layout${treeOpen ? ' nb-doc-layout--tree' : ''}`}>
+            {treeOpen ? (
+              <TreeSidebar
+                documentId={resolution.documentId}
+                showDocuments={false}
+                shareToken={token}
+                canInsert={!readOnly}
+                onInsert={insertImage}
+                refreshToken={assetsRefresh}
+                onCopied={(ok) =>
+                  push(ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.')
+                }
+              />
+            ) : null}
+
             <section className="nb-pane" aria-label="Éditeur Markdown">
               <div className="nb-pane-header">
                 <strong>Markdown</strong>

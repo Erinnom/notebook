@@ -13,6 +13,7 @@ import type {
   Asset,
   CreateShareRequest,
   Document,
+  DocumentAsset,
   DocumentList,
   DocumentMeta,
   HealthResponse,
@@ -113,6 +114,21 @@ export const api = {
       method: 'POST',
       body: formData,
       formData: true,
+      headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
+      signal: opts.signal,
+    });
+  },
+
+  /**
+   * Liste les images d'un document (arborescence latérale, openapi
+   * `listDocumentAssets`). Invité : `shareToken` (en-tête `x-share-token`) —
+   * le server accepte un partage ACTIF en lecture OU écriture sur cette route.
+   */
+  listDocumentAssets(
+    documentId: string,
+    opts: { signal?: AbortSignal; shareToken?: string } = {},
+  ): Promise<DocumentAsset[]> {
+    return apiRequest<DocumentAsset[]>(`/api/documents/${enc(documentId)}/assets`, {
       headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
       signal: opts.signal,
     });

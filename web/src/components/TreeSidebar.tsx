@@ -1,0 +1,293 @@
+/**
+ * TreeSidebar — arborescence latérale du projet (« Projet » → documents →
+ * images du document ouvert). Demandée par l'utilisateur 2026-12-16 :
+ * « Je veux pouvoir voir sur le coté mon arboressance du projet, images
+ * documents, etc... ».
+ *
+ * - Colonne gauche rétractable de la page document (grille 3 colonnes quand
+ *   ouverte, 2 colonnes quand repliée — voir `.nb-doc-layout--tree` dans
+ *   styles.css) ; le bouton de bascule vit dans l'en-tête de la page
+ *   (`useTreeOpen` mémorise l'état en localStorage ; défaut OUVERT sur
+ *   viewport ≥ 1280px, fermé en dessous).
+ * - Section « Documents » (utilisateurs authentifiés seulement) : première
+ *   page de `listDocuments` ; clic = navigation, document courant surligné.
+ * - Section « Images » : `listDocumentAssets` (openapi listDocumentAssets) ;
+ *   vignette via fetch (mécanisme `fetchAssetImage` — jeton pour l'invité) ;
+ *   clic = insertion `![nom](asset:<id>)` au curseur si le partage/la session
+ *   autorise l'écriture, sinon copie du markdown ; bouton « copier » par ligne.
+ * - Invité en lecture seule : section Images seulement, clic = copie.
+ *
+ * Imbrication volontairement SIMPLE (sections + filets CSS, `ul/li`) — pas de
+ * composant tree complet (aucune dépendance, DOM minimal).
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+
+import { api } from '../api';
+import type { DocumentAsset, DocumentMeta } from '../api/types';
+import { imageAltFromFilename, imageMarkdown } from '../editor/images';
+
+/** Clé localStorage de l'état du panneau (ouverte/fermée). */
+export const TREE_OPEN_STORAGE_KEY = 'nb.tree-open';
+/** Au-dessus de cette largeur (viewport), le panneau est ouvert par défaut. */
+export const TREE_WIDE_MIN_PX = 1280;
+
+/**
+ * État initial du panneau : valeur mémorisée (localStorage) sinon ouvert si le
+ * viewport fait au moins TREE_WIDE_MIN_PX (défaut exigé par le brief).
+ */
+export function initialTreeOpen(): boolean {
+  try {
+    const stored = localStorage.getItem(TREE_OPEN_STORAGE_KEY);
+    if (stored !== null) return stored === 'open';
+  } catch {
+    // Mode privé / stockage indisponible : on retombe sur la largeur.
+  }
+  return typeof window !== 'undefined' && window.matchMedia(`(min-width: ${TREE_WIDE_MIN_PX}px)`).matches;
+}
+
+/**
+ * Hook de bascule du panneau : état initial (mémorisé ou largeur), bascule
+ * mémorisée en localStorage. Utilisé par la page (bouton d'en-tête + grille).
+ */
+export function useTreeOpen(): [boolean, () => void] {
+  const [open, setOpen] = useState(initialTreeOpen);
+  const toggle = useCallback((): void => {
+    setOpen((previous) => {
+      const next = !previous;
+      try {
+        localStorage.setItem(TREE_OPEN_STORAGE_KEY, next ? 'open' : 'closed');
+      } catch {
+        // Mémorisation optionnelle.
+      }
+      return next;
+    });
+  }, []);
+  return [open, toggle];
+}
+
+/** Taille lisible en français (o / Ko / Mo) — mémo d'une image. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.round((bytes / 1024) * 10) / 10} Ko`;
+  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} Mo`;
+}
+
+/** Markdown inséré/copié pour un asset (`![nom](asset:<id>)`). */
+export function assetMarkdown(asset: DocumentAsset): string {
+  return imageMarkdown(imageAltFromFilename(asset.filename) || 'image', `asset:${asset.id}`);
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface TreeSidebarProps {
+  documentId: string;
+  /** Utilisateur authentifié : section « Documents » + navigation au clic. */
+  showDocuments: boolean;
+  /** Jeton de partage (invité) — listing des images + vignettes. */
+  shareToken?: string;
+  /** Insertion autorisée (propriétaire ou partage écriture) ; sinon clic = copie. */
+  canInsert: boolean;
+  onInsert: (markdown: string) => void;
+  /** Incrémenté après un upload : rafraîchit la liste des images. */
+  refreshToken?: number;
+  /** Retour de copie (toast) — `true` si le presse-papiers a accepté. */
+  onCopied?: (ok: boolean) => void;
+}
+
+export function TreeSidebar({
+  documentId,
+  showDocuments,
+  shareToken,
+  canInsert,
+  onInsert,
+  refreshToken = 0,
+  onCopied,
+}: TreeSidebarProps) {
+  const navigate = useNavigate();
+  const [documents, setDocuments] = useState<DocumentMeta[] | null>(null);
+  const [assets, setAssets] = useState<DocumentAsset[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // ---- liste des documents (première page, utilisateurs seulement) --------
+  useEffect(() => {
+    if (!showDocuments) return undefined;
+    const controller = new AbortController();
+    void api
+      .listDocuments({}, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setDocuments(list.items);
+      })
+      .catch(() => {
+        // Listing non bloquant : le panneau reste utilisable sans la section.
+        if (!controller.signal.aborted) setDocuments([]);
+      });
+    return () => controller.abort();
+  }, [showDocuments]);
+
+  // ---- liste des images du document ouvert --------------------------------
+  // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion
+  // passe par onInsert côté page, qui incrémenta le jeton).
+  useEffect(() => {
+    const controller = new AbortController();
+    void api
+      .listDocumentAssets(documentId, { shareToken, signal: controller.signal })
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setAssets(list);
+          setError(null);
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setAssets([]);
+        setError('Images illisibles.');
+      });
+    return () => controller.abort();
+  }, [documentId, shareToken, refreshToken]);
+
+  const handleCopy = useCallback(
+    (markdown: string): void => {
+      void copyToClipboard(markdown).then((ok) => onCopied?.(ok));
+    },
+    [onCopied],
+  );
+
+  const handleImageClick = useCallback(
+    (asset: DocumentAsset): void => {
+      const markdown = assetMarkdown(asset);
+      if (canInsert) onInsert(markdown);
+      else handleCopy(markdown); // lecture seule : copie uniquement.
+    },
+    [canInsert, handleCopy, onInsert],
+  );
+
+  return (
+    <nav className="nb-tree" id="tree-sidebar" aria-label="Arborescence du projet" data-testid="tree-sidebar">
+      <div className="nb-tree-root">
+        <strong>Projet</strong>
+      </div>
+      <div className="nb-tree-children">
+        {showDocuments ? (
+          <section className="nb-tree-section" aria-label="Documents">
+            <h3>Documents</h3>
+            <ul className="nb-tree-list" data-testid="tree-documents">
+              {documents === null ? (
+                <li className="nb-tree-empty">Chargement…</li>
+              ) : documents.length === 0 ? (
+                <li className="nb-tree-empty">Aucun document</li>
+              ) : (
+                documents.map((document) => (
+                  <li key={document.id}>
+                    <button
+                      type="button"
+                      className="nb-tree-doc"
+                      aria-current={document.id === documentId ? 'page' : undefined}
+                      title={document.title}
+                      data-testid={`tree-doc-${document.id}`}
+                      onClick={() => navigate(`/doc/${document.id}`)}
+                    >
+                      {document.title}
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </section>
+        ) : null}
+
+        <section className="nb-tree-section" aria-label="Images">
+          <h3>Images{assets ? ` (${assets.length})` : ''}</h3>
+          <ul className="nb-tree-list" data-testid="tree-assets">
+            {assets === null ? (
+              <li className="nb-tree-empty">Chargement…</li>
+            ) : assets.length === 0 ? (
+              <li className="nb-tree-empty" data-testid="tree-assets-empty">
+                Aucune image
+              </li>
+            ) : (
+              assets.map((asset) => (
+                <li key={asset.id} className="nb-tree-img-row" data-testid={`tree-asset-${asset.id}`}>
+                  <button
+                    type="button"
+                    className="nb-tree-img"
+                    title={canInsert ? 'Insérer au curseur' : 'Copier le markdown'}
+                    onClick={() => handleImageClick(asset)}
+                  >
+                    <AssetThumb assetId={asset.id} shareToken={shareToken} name={asset.filename} />
+                    <span className="nb-tree-img-text">
+                      <span className="nb-tree-img-name">{asset.filename}</span>
+                      <span className="nb-tree-img-meta">
+                        {asset.mime.replace('image/', '').toUpperCase()} · {formatBytes(asset.byteSize)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nb-tree-copy"
+                    title="Copier le markdown"
+                    aria-label={`Copier le markdown de ${asset.filename}`}
+                    data-testid={`tree-copy-${asset.id}`}
+                    onClick={() => handleCopy(assetMarkdown(asset))}
+                  >
+                    copier
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+          {error ? (
+            <p className="nb-tree-empty" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </section>
+      </div>
+    </nav>
+  );
+}
+
+/**
+ * Vignette d'une image : fetch binaire (cookie de session OU `x-share-token`
+ * pour l'invité — même mécanisme que l'aperçu de l'upload) puis object URL.
+ * Échec silencieux : un carré vide ne bloque pas la ligne.
+ */
+function AssetThumb({ assetId, shareToken, name }: { assetId: string; shareToken?: string; name: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api
+      .fetchAssetImage(assetId, { shareToken, signal: controller.signal })
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+        urlRef.current = objectUrl;
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        // Vignette optionnelle.
+      });
+    return () => {
+      controller.abort();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    };
+  }, [assetId, shareToken]);
+
+  if (!url) {
+    return <span className="nb-tree-thumb nb-tree-thumb--empty" aria-hidden="true" />;
+  }
+  return <img className="nb-tree-thumb" src={url} alt={`Vignette — ${name}`} />;
+}
