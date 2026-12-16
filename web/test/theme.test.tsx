@@ -202,4 +202,21 @@ describe('MarkdownEditor — thème éditeur', () => {
     });
     expect(container.querySelector('.nb-editor-host')?.getAttribute('data-editor-theme')).toBe('light');
   });
+
+  it('la bascule de thème PRÉSERVE le contenu : la vue recréée réaffiche ytext', () => {
+    // Régression : y-codemirror ne réinjecte jamais ytext dans une vue
+    // fraîchement créée — sans réalignement au montage, la bascule affichait
+    // un éditeur vide alors que le document était plein.
+    const { container, bundle } = renderEditor();
+    act(() => {
+      bundle.ytext.insert(0, '# Titre conservé\n\ncorps du document.');
+    });
+    expect(container.querySelector('.cm-content')?.textContent).toContain('Titre conservé');
+    act(() => {
+      setTheme('dark');
+    });
+    expect(container.querySelector('.cm-content')?.textContent).toContain('Titre conservé');
+    expect(container.querySelector('.cm-content')?.textContent).toContain('corps du document.');
+    expect(bundle.ytext.toString()).toContain('Titre conservé');
+  });
 });

@@ -18,7 +18,7 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useEffect, useRef } from 'react';
 import type { Awareness } from 'y-protocols/awareness';
-import { yCollab } from 'y-codemirror.next';
+import { yCollab, ySyncAnnotation, ySyncFacet } from 'y-codemirror.next';
 import * as Y from 'yjs';
 
 import { cmPositionToYjsOffset, setLocalPresence } from '../collab/ydoc';
@@ -378,6 +378,22 @@ export function MarkdownEditor({
       state: EditorState.create({ extensions }),
       parent: host,
     });
+    // y-codemirror ne réinjecte JAMAIS le contenu de ytext dans une vue
+    // fraîchement créée : il n'applique que les changements SUIVANTS (l'
+    // observeur Y.Text ne se déclenche que sur de nouveaux events). Sans
+    // ceci, la recréation de la vue (changement de thème, readOnly) afficherait
+    // un éditeur vide alors que ytext est plein. On réaligne donc le doc sur
+    // ytext avec l'annotation de sync — la boucle de renvoi vers ytext est
+    // coupée (ySync.update ignore les transactions annotées du même conf), et
+    // aucun risque de doublon : la sync réseau n'arrive jamais dans ce tick.
+    const ySyncConf = view.state.facet(ySyncFacet);
+    const yTextContent = ytext.toString();
+    if (yTextContent !== view.state.doc.toString()) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: yTextContent },
+        annotations: [ySyncAnnotation.of(ySyncConf)],
+      });
+    }
     // Présence initiale : focus faux tant que l'utilisateur n'a pas interagi.
     setLocalPresence(awareness, null, false);
     view.dom.addEventListener('focusin', publishPresence);
