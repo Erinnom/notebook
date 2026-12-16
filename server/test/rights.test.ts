@@ -228,6 +228,72 @@ describe("droits & permissions", () => {
     expect(Buffer.from(owner.rawPayload).equals(PNG_1X1)).toBe(true);
   });
 
+  it("upload d'images : invité en écriture → 201 ; lecture → 403 ; sans jeton → 401", async () => {
+    const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc upload invité" } });
+    const docId = doc.json().id as string;
+    // Client invité vierge : bootstrap CSRF double-submit (le chemin n'est pas /api/s/*).
+    const boot = await bootCsrf(app);
+
+    const writeShare = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+      session: alice,
+      body: { role: "write" },
+    });
+    expect(writeShare.statusCode).toBe(201);
+    const writeToken = writeShare.json().token as string;
+
+    const mp = multipartBody([{ filename: "invite.png", contentType: "image/png", data: PNG_1X1 }]);
+    const ok = await app.inject({
+      method: "POST",
+      url: `/api/documents/${docId}/assets`,
+      headers: {
+        cookie: `_csrf=${boot.csrfValue}`,
+        "x-csrf-token": boot.csrf,
+        "x-share-token": writeToken,
+        "content-type": mp.contentType,
+      },
+      payload: mp.body,
+    });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().mime).toBe("image/png");
+
+    // Partage en lecture seule → upload refusé.
+    const readShare = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+      session: alice,
+      body: { role: "read" },
+    });
+    const readUpload = await app.inject({
+      method: "POST",
+      url: `/api/documents/${docId}/assets`,
+      headers: {
+        cookie: `_csrf=${boot.csrfValue}`,
+        "x-csrf-token": boot.csrf,
+        "x-share-token": readShare.json().token as string,
+        "content-type": mp.contentType,
+      },
+      payload: mp.body,
+    });
+    expect(readUpload.statusCode).toBe(403);
+
+    // Ni session, ni jeton → 401.
+    const anon = await app.inject({
+      method: "POST",
+      url: `/api/documents/${docId}/assets`,
+      headers: {
+        cookie: `_csrf=${boot.csrfValue}`,
+        "x-csrf-token": boot.csrf,
+        "content-type": mp.contentType,
+      },
+      payload: mp.body,
+    });
+    expect(anon.statusCode).toBe(401);
+
+    // L'asset téléversé par l'invité est service par son jeton.
+    const served = await apiCall(app, "GET", `/api/assets/${ok.json().id as string}`, {
+      headers: { "x-share-token": writeToken },
+    });
+    expect(served.statusCode).toBe(200);
+  });
+
   it("limite de 50 partages par document → 409", async () => {
     const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Populaire" } });
     const docId = doc.json().id as string;

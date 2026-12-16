@@ -228,7 +228,8 @@ describe("images distantes au rendu", () => {
     expect(rows[0]!.mime).toBe("image/png");
     expect(rows[0]!.byte_size).toBe(String(PNG_1X1.byteLength));
     expect(rows[0]!.storage_path).toBe(`uploads/${docId}/${assetId}.png`);
-    expect(await readFile(path.join(env.tmpRoot, "uploads", rows[0]!.storage_path))).toEqual(PNG_1X1);
+    // Fichier sous UPLOADS_DIR/<relPath> (contrat render-job §4.1).
+    expect(await readFile(path.join(env.tmpRoot, "uploads", rows[0]!.storage_path.replace(/^uploads\//, "")))).toEqual(PNG_1X1);
 
     // Le manifeste du job contient l'asset (le worker en a besoin).
     expect(data.assets).toContainEqual({

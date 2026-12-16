@@ -3,6 +3,9 @@
  * uploadAsset, getAsset).
  *
  * - Type vérifié par MAGIC BYS uniquement (le Content-Type déclaré est ignoré).
+ * - Garde : propriétaire (session) OU invité muni d'un jeton de partage ACTIF
+ *   en rôle `write` sur ce document (`X-Share-Token`) — extension minimale
+ *   acceptée côté front (l'openapi ne définit pas de route guest d'upload).
  * - `storage_path` déterministe `uploads/<document_id>/<asset_id>.<ext>` :
  *   aucune part du nom d'origine dans le chemin (nom = affichage seulement).
  * - Bornes data-model §3 : ≤ 5 MiB/image, ≤ 10 fichiers/téléversement,
@@ -16,8 +19,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../deps.js";
-import { requireDocument, requireUser, routeParams } from "../lib/guard.js";
-import { badRequest, conflict, forbidden, notFound, payloadTooLarge, unsupportedType } from "../lib/errors.js";
+import { requireDocument, routeParams } from "../lib/guard.js";
+import { badRequest, conflict, forbidden, notFound, payloadTooLarge, unauthorized, unsupportedType } from "../lib/errors.js";
 import { detectImageMime } from "../lib/magic.js";
 import { sha256, tokenHash, uuid } from "../lib/ids.js";
 import { sanitizeFilename } from "../lib/sanitize.js";
@@ -43,7 +46,11 @@ function assetJson(a: AssetRow) {
 }
 
 async function sendAsset(deps: AppDeps, asset: AssetRow, reply: import("fastify").FastifyReply) {
-  const full = path.join(deps.config.UPLOADS_DIR, asset.storage_path);
+  // `storage_path` = `uploads/<doc>/<asset>` (convention DB) ; le fichier vit
+  // sous UPLOADS_DIR/<relPath> (contrat render-job §4.1 : relPath relatif à
+  // la racine UPLOADS_DIR, préfixe `uploads/` retiré — même lecture que
+  // listAssetManifest côté worker).
+  const full = path.join(deps.config.UPLOADS_DIR, asset.storage_path.replace(/^uploads\//, ""));
   let body: Buffer;
   try {
     const info = await stat(full);
@@ -64,10 +71,30 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
 
   /* ------------------------------------------------ upload (multipart) */
   app.post("/api/documents/:id/assets", async (request, reply) => {
-    const user = await requireUser(deps, request);
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id);
+    const documentId = routeParams<{ id: string }>(request).id;
+    const session = await authenticateFromCookie(pool, config, request);
+    if (session) {
+      // Utilisateur : propriétaire du document (403 sinon, comme avant).
+      await requireDocument(deps, session.userId, documentId);
+    } else {
+      // Invité : jeton de partage en en-tête (X-Share-Token). Extension
+      // minimale du contrat openapi (aucune route guest d'upload n'y est
+      // définie) : seul un partage ACTIF, en rôle `write`, sur CE document.
+      const headerToken = request.headers["x-share-token"];
+      const token = typeof headerToken === "string" ? headerToken : undefined;
+      if (!token) throw unauthorized("Session ou jeton de partage requis");
+      if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
+      const share = await findShareByTokenHash(pool, tokenHash(token));
+      const active =
+        share &&
+        share.document_id === documentId &&
+        share.role === "write" &&
+        share.revoked_at === null &&
+        (share.expires_at === null || share.expires_at.getTime() > Date.now());
+      if (!active) throw forbidden();
+    }
 
-    const count = await countAssets(pool, routeParams<{ id: string }>(request).id);
+    const count = await countAssets(pool, documentId);
     if (count + MAX_FILES_PER_UPLOAD > MAX_ASSETS_PER_DOCUMENT) {
       throw conflict(`Limite de ${MAX_ASSETS_PER_DOCUMENT} images par document atteinte`);
     }
@@ -109,12 +136,15 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
         const magic = detectImageMime(upload.buf);
         if (!magic) throw unsupportedType("Type non supporté (PNG, JPEG, GIF, WebP attendus)");
         const assetId = uuid();
-        const storagePath = `uploads/${routeParams<{ id: string }>(request).id}/${assetId}.${magic.ext}`;
-        const full = path.join(config.UPLOADS_DIR, storagePath);
+        const storagePath = `uploads/${documentId}/${assetId}.${magic.ext}`;
+        // Fichier sous UPLOADS_DIR/<relPath> (contrat render-job §4.1) ; la DB
+        // conserve la convention déterministe `uploads/…` (sendAsset et
+        // listAssetManifest retirent le préfixe).
+        const full = path.join(config.UPLOADS_DIR, storagePath.replace(/^uploads\//, ""));
         await mkdir(path.dirname(full), { recursive: true });
         await writeFile(full, upload.buf);
         const row = await createAsset(pool, {
-          documentId: routeParams<{ id: string }>(request).id,
+          documentId,
           filename: sanitizeFilename(upload.filename),
           mime: magic.mime,
           byteSize: upload.buf.byteLength,

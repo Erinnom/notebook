@@ -378,9 +378,10 @@ async function resolveOneUrl(
     return null;
   }
 
-  // Stockage + ligne : même chemin que l'upload existant (routes/assets.ts).
+  // Stockage + ligne : même chemin que l'upload existant (routes/assets.ts) —
+  // fichier sous UPLOADS_DIR/<relPath> (contrat §4.1), convention DB `uploads/…`.
   const storagePath = `uploads/${documentId}/${assetId}.${downloaded.magic.ext}`;
-  const full = path.join(config.UPLOADS_DIR, storagePath);
+  const full = path.join(config.UPLOADS_DIR, storagePath.replace(/^uploads\//, ""));
   await mkdir(path.dirname(full), { recursive: true });
   await writeFile(full, downloaded.buf);
   try {
