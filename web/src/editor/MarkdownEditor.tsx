@@ -40,42 +40,53 @@ export interface MarkdownEditorProps {
 }
 
 /**
- * Thème sobre (« éditeur simple sans mise en page », brief 2026-12-16) :
- * typographie uniforme — une seule taille, police système sans-serif (la
- * chaîne `--nb-font` de l'app ; les marqueurs markdown `#`/`**` restent
- * lisibles grâce à l'atténuation de la ponctuation, le monospace serait plus
- * « éditeur de code » mais alourdirait la lecture du prose). Les classes
- * `nb-md-*` portent la coloration syntaxique MINIMALE (voir
- * editor/markdown.ts — `simpleHighlightStyle` émet ces classes) : gras,
- * italique, barré, code inline teinté, liens colorés, marqueurs de listes.
- * AUCUNE mise en page : pas de tailles graduées de titres (un seul gabarit
- * gras), pas de panneaux de code, pas de filets, pas d'espacements spéciaux.
- * L'ordre des specs suit celui du HighlightStyle : en cas de conflit, la
- * spec la plus BASSE l'emporte (`nb-md-fence` réinitialise le style de code
- * inline à l'intérieur des blocs clôturés).
+ * Thème « rendu proche d'un éditeur vim » (brief utilisateur 2026-12-16) :
+ * fond de terminal sombre, MONOSPACE uniforme (une seule taille pour tout —
+ * coloration, pas mise en page), coloration syntaxique dans l'esprit des
+ * schémas classiques de vim-markdown (titres bleus gras, emphase italique
+ * jaune pâle, code orange, citations vertes comme des commentaires, liens
+ * bleus soulignés), curseur bloc, goutter de numéros discret. Aucune mise en
+ * page : pas de tailles graduées de titres (un seul gabarit gras), pas de
+ * panneaux de code, pas de filets, pas d'espacements spéciaux.
+ * Les classes `nb-md-*` portent la coloration (voir editor/markdown.ts —
+ * `simpleHighlightStyle` émet ces classes) ; l'ordre des specs suit celui du
+ * HighlightStyle : en cas de conflit, la spec la plus BASSE l'emporte
+ * (`nb-md-fence` réinitialise le style de code inline à l'intérieur des
+ * blocs clôturés).
  */
+const VIM_BG = '#101216';
+const VIM_FG = '#d6d6d4';
+const VIM_MUTED = '#6e7681';
+const VIM_HEADING = '#5fafd7';
+const VIM_EMPH = '#d7d787';
+const VIM_CODE = '#d7875f';
+const VIM_LINK = '#87afff';
+const VIM_COMMENT = '#87af87';
+
 const editorTheme = EditorView.theme({
   '&': {
-    backgroundColor: 'var(--nb-surface)',
-    color: 'var(--nb-text)',
+    backgroundColor: VIM_BG,
+    color: VIM_FG,
     fontSize: '1rem',
   },
   '.cm-content': {
-    fontFamily: 'var(--nb-font)',
-    padding: '1.25rem 2rem',
-    lineHeight: '1.7',
-    caretColor: 'var(--nb-accent)',
+    fontFamily: 'var(--nb-font-mono)',
+    padding: '1rem 1.25rem',
+    lineHeight: '1.55',
+    caretColor: VIM_FG,
+    /* Curseur bloc, comme vim (CSS `caret-shape`, Chromium/Firefox). */
+    caretShape: 'block',
   },
   '.cm-line': {
     padding: '0',
   },
   '.cm-selectionBackground': {
-    backgroundColor: 'color-mix(in srgb, var(--nb-accent) 16%, transparent)',
+    backgroundColor: '#2b3d54',
   },
   '& ::selection': {
-    backgroundColor: 'color-mix(in srgb, var(--nb-accent) 16%, transparent)',
+    backgroundColor: '#2b3d54',
   },
-  // Ligne active : pas de surlignage (éditeur sobre).
+  // Ligne active : pas de surlignage (vim ne le fait pas).
   '.cm-activeLine': {
     backgroundColor: 'transparent',
   },
@@ -83,45 +94,48 @@ const editorTheme = EditorView.theme({
     backgroundColor: 'transparent',
   },
   '.cm-gutters': {
-    backgroundColor: 'var(--nb-surface)',
-    borderRight: 'none',
-    color: 'var(--nb-text-muted)',
-    fontSize: '0.72rem',
+    backgroundColor: VIM_BG,
+    borderRight: '1px solid #21262e',
+    color: VIM_MUTED,
+    fontSize: '0.75rem',
   },
   '&.cm-focused': {
     outline: 'none',
   },
 
-  /* Coloration minimale — coloration, pas mise en page. */
+  /* Coloration vim-like — coloration, pas mise en page. */
   '.nb-md-heading': {
+    color: VIM_HEADING,
     fontWeight: '700',
   },
   '.nb-md-strong': {
+    color: '#ffffff',
     fontWeight: '700',
   },
   '.nb-md-emphasis': {
+    color: VIM_EMPH,
     fontStyle: 'italic',
   },
   '.nb-md-strikethrough': {
+    color: VIM_MUTED,
     textDecoration: 'line-through',
   },
   '.nb-md-link': {
-    color: 'var(--nb-accent)',
+    color: VIM_LINK,
     textDecoration: 'underline',
     textUnderlineOffset: '2px',
     textDecorationThickness: '1px',
   },
   '.nb-md-url': {
-    color: 'var(--nb-text-muted)',
+    color: VIM_MUTED,
   },
-  /* Code : inline teinté (fond doux, texte rouge sombre, mono). */
+  /* Code : couleur pleine sans fond ni cadre (esprit terminal). */
   '.nb-md-code': {
     fontFamily: 'var(--nb-font-mono)',
-    fontSize: '0.88em',
-    color: 'var(--nb-danger)',
-    backgroundColor: 'color-mix(in srgb, var(--nb-text) 7%, transparent)',
-    borderRadius: '4px',
-    padding: '0.1em 0.3em',
+    color: VIM_CODE,
+    backgroundColor: 'transparent',
+    borderRadius: '0',
+    padding: '0',
   },
   /* Bloc clôturé : mono neutre, style inline réinitialisé. Le corps d'un
      bloc clôturé est un nœud CodeText (enfant de FencedCode) tagué
@@ -132,35 +146,36 @@ const editorTheme = EditorView.theme({
   '.nb-md-fence': {
     fontFamily: 'var(--nb-font-mono)',
     backgroundColor: 'transparent',
-    color: 'var(--nb-text)',
+    color: VIM_FG,
     borderRadius: '0',
     padding: '0',
   },
   '.nb-md-fence .nb-md-code': {
     backgroundColor: 'transparent',
-    color: 'var(--nb-text)',
+    color: VIM_FG,
     borderRadius: '0',
     padding: '0',
   },
-  /* Citations : texte atténué (pas de filet). Listes : seuls les marqueurs
-     (- , 1.) sont accentués, pas le texte. */
+  /* Citations : vert « commentaire », comme vim. Listes : seuls les
+     marqueurs (- , 1.) sont colorés, pas le texte. */
   '.nb-md-quote': {
-    color: 'var(--nb-text-muted)',
+    color: VIM_COMMENT,
+    fontStyle: 'italic',
   },
   '.nb-md-list-marker': {
-    color: 'var(--nb-accent)',
+    color: VIM_HEADING,
     fontWeight: '600',
   },
   /* Ponctuation de markup et métadonnées : atténuées (lisibilité). */
   '.nb-md-mark': {
-    color: 'var(--nb-text-muted)',
+    color: VIM_MUTED,
   },
   '.nb-md-meta': {
-    color: 'var(--nb-text-muted)',
+    color: VIM_COMMENT,
     fontStyle: 'italic',
   },
   '.nb-md-hr': {
-    color: 'var(--nb-text-muted)',
+    color: VIM_MUTED,
   },
 });
 
