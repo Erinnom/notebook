@@ -29,10 +29,22 @@
 --   MetaBool(false) est fausse. Valeur invalide -> clé supprimée.
 --   logo-header sort après la résolution asset : booléen en repli.
 --
+--   date / \today : le marqueur « aujourd'hui » doit rester une commande
+--   LaTeX. Dans le frontmatter, quelle que soit la citation YAML, la
+--   chaîne reconstituée est \today ; le template fait \date{$date$} et une
+--   chaîne metadata est échappée par pandoc (\textbackslash today ->
+--   littéral dans le PDF). La clé date est donc réécrite en
+--   RawInline("latex", "\today") en sortie LaTeX (résolution XeLaTeX) ;
+--   en sortie HTML (où le latex brut est ignoré), en date du jour
+--   formatée JJ/MM/AAAA. Un \today littéral en corps de document arrive
+--   comme un simple Str (raw_tex désactivé) : même traitement. Sans date
+--   ni \today, le template utilise déjà son \today (rien à faire).
+--
 -- Représentations Lua des valeurs de metadata lues (pandoc 3.14) :
 --   MetaString            -> string
 --   MetaBool              -> boolean
---   chaîne YAML           -> table d'inlines (userdata Str/Space)
+--   chaîne YAML           -> table d'inlines (userdata Str/Space) ;
+--                            « \today » non quoté -> RawInline("tex")
 --   (callouts.lua, exécuté avant, convertit déjà logo/logo-header en
 --    table de RawInline("latex", …) pour la sortie LaTeX.)
 
@@ -55,14 +67,71 @@ local MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 local IS_LATEX = FORMAT:match("latex") ~= nil or FORMAT:match("pdf") ~= nil
 
+-- Marqueur « aujourd'hui » et repli HTML (date du jour formatée).
+local TODAY = "\\today"
+
+local function today_str()
+  return os.date("%d/%m/%Y")
+end
+
+-- Segmentation d'une chaîne autour des occurrences du marqueur « \today »
+-- non collées à une lettre (sinon c'est un autre nom de commande, cf.
+-- « \todayfoo »). Le lecteur markdown absorbe la ponctuation qui entoure
+-- le marqueur dans le même Str (« \today. », « (\today), ») : on remplace
+-- l'occurrence et on conserve le reste (ré-échappé par le writer).
+-- Segments : { text = chaîne } ou { today = true }.
+local function today_segments(text)
+  local segs = {}
+  local buf = ""
+  local rest = text
+  while true do
+    local s, e = rest:find(TODAY, 1, true)
+    if s == nil then break end
+    local prev = s > 1 and rest:sub(s - 1, s - 1) or ""
+    local next_ch = rest:sub(e + 1, e + 1)
+    local marker = (prev == "" or prev:match("[A-Za-z]") == nil)
+      and (next_ch == "" or next_ch:match("[A-Za-z]") == nil)
+    buf = buf .. rest:sub(1, s - 1)
+    if marker then
+      if buf ~= "" then segs[#segs + 1] = { text = buf } end
+      buf = ""
+      segs[#segs + 1] = { today = true }
+    else
+      buf = buf .. rest:sub(s, e)
+    end
+    rest = rest:sub(e + 1)
+  end
+  if buf ~= "" then segs[#segs + 1] = { text = buf } end
+  if rest ~= "" then segs[#segs + 1] = { text = rest } end
+  return segs
+end
+
+-- Segments -> inlines : commande LaTeX brute (sortie LaTeX) ou date du
+-- jour formatée (sortie HTML) pour le marqueur ; texte inchangé ailleurs.
+local function today_inlines(segs)
+  local out = {}
+  for _, seg in ipairs(segs) do
+    if seg.today then
+      if IS_LATEX then
+        out[#out + 1] = pandoc.RawInline("latex", TODAY)
+      else
+        out[#out + 1] = pandoc.Str(today_str())
+      end
+    elseif seg.text ~= "" then
+      out[#out + 1] = pandoc.Str(seg.text)
+    end
+  end
+  return out
+end
+
 local function trim(s)
   return s:match("^%s*(.-)%s*$")
 end
 
 -- Reconstitution texte d'une valeur de metadata scalaire :
--- MetaString -> string ; inlines Str/Space -> texte ; RawInline latex ->
--- texte (représentation posée par callouts.lua). Toute autre forme
--- (liste, map, booléen) -> nil.
+-- MetaString -> string ; inlines Str/Space -> texte ; RawInline latex/tex
+-- -> texte (représentations posées par callouts.lua ou par le parseur YAML
+-- de pandoc). Toute autre forme (liste, map, booléen) -> nil.
 local function meta_text(v)
   if type(v) == "string" then return v end
   if type(v) ~= "table" then return nil end
@@ -73,7 +142,7 @@ local function meta_text(v)
       parts[#parts + 1] = el.text
     elseif el.t == "Space" then
       parts[#parts + 1] = " "
-    elseif el.t == "RawInline" and el.format == "latex" then
+    elseif el.t == "RawInline" and (el.format == "latex" or el.format == "tex") then
       parts[#parts + 1] = el.text
     else
       return nil
@@ -222,6 +291,34 @@ function Meta(meta)
     end
   end
 
+  -- date : « \today » -> commande LaTeX brute (sortie LaTeX, résolue par
+  -- XeLaTeX) ou date du jour formatée (sortie HTML). Les autres valeurs
+  -- traversent intactes.
+  if meta["date"] ~= nil then
+    local text = meta_text(meta["date"])
+    if text ~= nil then
+      local segs = today_segments(trim(text))
+      local has_today = false
+      for _, seg in ipairs(segs) do
+        if seg.today then
+          has_today = true
+          break
+        end
+      end
+      if has_today then
+        if IS_LATEX then
+          meta["date"] = pandoc.MetaInlines(today_inlines(segs))
+        else
+          local parts = {}
+          for _, seg in ipairs(segs) do
+            parts[#parts + 1] = seg.today and today_str() or seg.text
+          end
+          meta["date"] = pandoc.MetaString(table.concat(parts))
+        end
+      end
+    end
+  end
+
   -- booléens connus.
   for _, key in ipairs(BOOL_KEYS) do
     if meta[key] ~= nil and type(meta[key]) ~= "boolean" then
@@ -235,4 +332,16 @@ function Meta(meta)
   end
 
   return meta
+end
+
+-- Corps de document : « \today » littéral (simple Str, car le pipeline
+-- lit en markdown-raw_tex-raw_attribute) -> commande LaTeX brute en
+-- sortie LaTeX ; date du jour formatée en sortie HTML.
+function Str(el)
+  local text = el.text or ""
+  if not text:find(TODAY, 1, true) then return nil end
+  local out = today_inlines(today_segments(text))
+  if #out == 0 then return nil end
+  if #out == 1 then return out[1] end
+  return out
 end

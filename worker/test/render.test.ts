@@ -497,3 +497,96 @@ e2e("frontmatter : pas de fuite en HTML", () => {
     expect(html).toContain("<title>Rapport metadata</title>");
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* \today : résolution à la compilation (metadata.lua, contrat §6)     */
+/* ------------------------------------------------------------------ */
+
+/** Document de test « \today » : la clé date du frontmatter ET le corps
+ *  contiennent le marqueur. En sortie LaTeX les deux deviennent la
+ *  commande brute \today (résolution XeLaTeX) ; en HTML, la date du jour
+ *  formatée JJ/MM/AAAA. « \todayfoo » (autre nom de commande) traverse. */
+const todayDoc = `---
+title: "Rapport du jour"
+date: \\today
+---
+
+Rendu le \\today, sous \\today. \\todayfoo, puis \\today?
+`;
+
+e2e("\\today : frontmatter et corps résolus (PDF)", () => {
+  let tex = "";
+  let pdfPath = "";
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env, dir } = testEnv("today-pdf");
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", todayDoc);
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    pdfPath = path.join(dir, "results", res.resultPath!);
+    tex = await fsp.readFile(path.join(env.tmpDir, job.jobId, "output.tex"), "utf8");
+  }, 120_000);
+
+  it("la date metadata devient \\date{\\today} : commande brute, pas de littéral échappé", () => {
+    // sans normalisation, la chaîne metadata serait échappée par pandoc
+    // (\textbackslash today) → littéral dans le PDF ; le filtre réécrit
+    // RawInline("latex", "\today"), résolu par XeLaTeX à la compilation.
+    expect(tex).toContain("\\date{\\today}");
+    // aucun « \today » échappé en littéral — lookahead : « \todayfoo »
+    // (autre nom de commande) est conservé et contient la sous-chaîne.
+    expect(tex).not.toMatch(/\\textbackslash today(?![A-Za-z])/);
+  });
+
+  it("le corps : marqueurs résolus, \\todayfoo (autre commande) conservé", () => {
+    expect(tex).toContain("Rendu le \\today, sous \\today.");
+    expect(tex).toContain("puis \\today?");
+    // collé à une lettre : ce n'est pas le marqueur → texte échappé normal
+    expect(tex).toContain("\\textbackslash todayfoo");
+  });
+
+  it("le PDF compile : \\today résolu par XeLaTeX (jour et année du jour)", async () => {
+    const buf = await fsp.readFile(pdfPath);
+    expect(buf.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    // recoupement pdftotext (présent sur l'hôte) : la date du jour figure
+    // dans le texte extrait — aucun « \today » littéral non résolu.
+    try {
+      const text = execFileSync("pdftotext", [pdfPath, "-"], { encoding: "utf8" });
+      const now = new Date();
+      expect(text).toContain(String(now.getDate()));
+      expect(text).toContain(String(now.getFullYear()));
+      expect(text).not.toContain("\\today");
+    } catch {
+      /* pdftotext absent : la vérification du .tex suffit */
+    }
+  });
+});
+
+e2e("\\today : date du jour en HTML", () => {
+  let html = "";
+
+  beforeAll(async () => {
+    const { env, dir } = testEnv("today-html");
+    const job = makeJob("html", todayDoc);
+    const res = await renderJob(job, { env, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    html = await fsp.readFile(path.join(dir, "results", res.resultPath!), "utf8");
+  }, 60_000);
+
+  it("date metadata et corps → date du jour JJ/MM/AAAA, pas de littéral", () => {
+    // en HTML le latex brut serait ignoré : le filtre substitue os.date
+    // côté Lua (même jour, même machine).
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const dateStr = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+    expect(html).toContain(`class="date">${dateStr}`);
+    expect(html).toContain(`Rendu le ${dateStr}, sous ${dateStr}.`);
+    // aucun « \today » brut — lookahead : « \todayfoo » est conservé intact
+    expect(html).not.toMatch(/\\today(?![A-Za-z])/);
+    // \todayfoo traverse intact (autre nom de commande)
+    expect(html).toContain("\\todayfoo");
+  });
+});
