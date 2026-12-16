@@ -8,7 +8,7 @@
 --
 -- Le manifeste des assets est écrit par le pipeline (render.ts) dans le
 -- répertoire de tâche sous forme `assets-manifest.lua` (table Lua :
--- id -> { file, mime, size, present }). Les bornes de taille par image
+-- id -> { file, relPath, mime, size, present }). Les bornes de taille par image
 -- (5 MiB) et le nombre d'images sont appliqués à la préparation : un
 -- entrée `present = false` produit un placeholder « image manquante ».
 

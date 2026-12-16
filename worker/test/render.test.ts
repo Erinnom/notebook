@@ -2,9 +2,10 @@
  * render.test.ts — non-régression fonctionnelle du pipeline Phase 1.
  *
  * Couvre : validateurs du contrat (§2/§3), sanitisation d'erreur,
- * extraction d'assets, lecture du pageCount, et rendus bout-en-bout
+ * extraction d'assets, lecture du pageCount, rendus bout-en-bout
  * (HTML + PDF) de fixtures/reference.md avec preuve de neutralisation
- * des éléments hostiles.
+ * des éléments hostiles, et normalisation du frontmatter YAML
+ * (metadata.lua : accent, logos, booléens).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import fs from "node:fs";
@@ -365,5 +366,134 @@ e2e("rendu PDF de reference.md", () => {
     expect(tex).not.toContain("<script>");
     expect(tex).not.toContain("write18");
     expect(tex).not.toContain("javascript:");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Frontmatter YAML : normalisation par metadata.lua (contrat §6)     */
+/* ------------------------------------------------------------------ */
+
+/** Document de test du frontmatter : l'asset `demo-logo` n'est référencé
+ *  QUE par le frontmatter (pas de `asset:<id>` dans le corps) — c'est donc
+ *  metadata.lua qui doit le copier depuis UPLOADS_DIR. */
+const fmDoc = `---
+title: "Rapport metadata"
+author: "Notebook"
+toc: true
+numbersections: true
+accent: "#FF5733"
+logo: demo-logo
+logo-header: sub/logo.png
+listings: "true"
+svg: "FALSE"
+multirow: "peut-etre"
+strikeout: "True"
+titlepage: true
+---
+
+# Chapitre un
+
+Contenu du document.
+`;
+
+async function putDemoAsset(env: ReturnType<typeof loadEnv>): Promise<number> {
+  await fsp.mkdir(path.join(env.uploadsDir, "sub"), { recursive: true });
+  const dest = path.join(env.uploadsDir, "sub", "logo.png");
+  await fsp.copyFile(path.join(fixtures, "assets", "demo-logo.png"), dest);
+  const stat = await fsp.stat(dest);
+  return stat.size;
+}
+
+e2e("frontmatter normalisé (PDF)", () => {
+  let tex = "";
+  let jobDir = "";
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env } = testEnv("metadata-pdf");
+    const byteSize = await putDemoAsset(env);
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", fmDoc, {
+      assets: [{ id: "demo-logo", relPath: "sub/logo.png", mime: "image/png", byteSize }],
+    });
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    jobDir = path.join(env.tmpDir, job.jobId);
+    tex = await fsp.readFile(path.join(jobDir, "output.tex"), "utf8");
+  }, 120_000);
+
+  it("accent normalisé en RRGGBB (le `#` échappé par pandoc casse \\definecolor)", () => {
+    expect(tex).toContain("\\definecolor{accent}{HTML}{FF5733}");
+    expect(tex).not.toContain("\\#FF5733");
+  });
+
+  it("logo (par id) et logo-header (par relPath) résolus, fichier copié", () => {
+    expect(tex).toContain("\\renewcommand{\\tplLogo}{assets/demo-logo.png}");
+    expect(tex).toContain("\\renewcommand{\\tplHeaderLogo}{assets/demo-logo.png}");
+    expect(fs.existsSync(path.join(jobDir, "assets", "demo-logo.png"))).toBe(true);
+  });
+
+  it("booléens normalisés : chaînes true/false → booléens, invalide supprimé", () => {
+    expect(tex).toContain("\\tableofcontents"); // toc: true
+    expect(tex).toContain("\\setcounter{secnumdepth}{3}"); // numbersections: true
+    expect(tex).toContain("\\newcommand{\\passthrough}[1]{#1}"); // listings: "true"
+    expect(tex).toContain("\\usepackage{soul}"); // strikeout: "True"
+    expect(tex).toContain("\\tplMakeCover"); // titlepage: true
+    expect(tex).not.toContain("\\usepackage{svg}"); // svg: "FALSE" → faux
+    expect(tex).not.toContain("\\usepackage{multirow}"); // multirow: "peut-etre" → supprimé
+  });
+});
+
+e2e("frontmatter invalide : clés supprimées (PDF)", () => {
+  let tex = "";
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env } = testEnv("metadata-invalid");
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", `---
+title: "Accent invalide"
+accent: "#GGHHII"
+toc: "false"
+---
+
+# x
+`);
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    tex = await fsp.readFile(path.join(env.tmpDir, job.jobId, "output.tex"), "utf8");
+  }, 120_000);
+
+  it("hex invalide → clé supprimée ; chaîne \"false\" → booléen faux", () => {
+    // accent supprimé : le bloc $if(accent)$ du template ne se déclenche
+    // pas (repli : palette par défaut du template, hors .tex).
+    expect(tex).not.toContain("\\definecolor{accent}");
+    // sans normalisation, "false" (chaîne non vide) serait VRAI pour
+    // $if(toc)$ : le filtre le convertit en MetaBool(false).
+    expect(tex).not.toContain("\\tableofcontents");
+  });
+});
+
+e2e("frontmatter : pas de fuite en HTML", () => {
+  let html = "";
+
+  beforeAll(async () => {
+    const { env, dir } = testEnv("metadata-html");
+    const byteSize = await putDemoAsset(env);
+    const job = makeJob("html", fmDoc, {
+      assets: [{ id: "demo-logo", relPath: "sub/logo.png", mime: "image/png", byteSize }],
+    });
+    const res = await renderJob(job, { env, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    html = await fsp.readFile(path.join(dir, "results", res.resultPath!), "utf8");
+  }, 60_000);
+
+  it("le bloc YAML est parsé en metadata, pas recopié dans le corps", () => {
+    expect(html).not.toContain("---");
+    expect(html).not.toContain("title:");
+    // le titre arrive bien par la metadata (balise <title> autonome)
+    expect(html).toContain("<title>Rapport metadata</title>");
   });
 });

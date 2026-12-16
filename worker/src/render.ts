@@ -436,6 +436,9 @@ function lastLines(text: string, n: number): string {
 
 interface ManifestEntry {
   file: string;
+  /** Chemin relatif à UPLOADS_DIR (source de l'asset ; lu par metadata.lua
+   *  pour la résolution logo/logo-header du frontmatter). */
+  relPath: string;
   mime: string;
   size: number;
   present: boolean;
@@ -503,13 +506,13 @@ async function prepareAssets(job: RenderJob, env: WorkerEnv, jobDir: string): Pr
       reason = "introuvable";
     }
 
-    manifest[entry.id] = { file: relFile, mime: entry.mime, size, present, reason };
+    manifest[entry.id] = { file: relFile, relPath: entry.relPath, mime: entry.mime, size, present, reason };
   }
 
   const lines: string[] = ["-- généré par render.ts (assets du job)", "return {"];
   for (const [id, e] of Object.entries(manifest)) {
     lines.push(
-      `  [${luaString(id)}] = { file = ${luaString(e.file)}, mime = ${luaString(e.mime)}, size = ${e.size}, present = ${e.present ? "true" : "false"} },`,
+      `  [${luaString(id)}] = { file = ${luaString(e.file)}, relPath = ${luaString(e.relPath)}, mime = ${luaString(e.mime)}, size = ${e.size}, present = ${e.present ? "true" : "false"} },`,
     );
   }
   lines.push("}");
@@ -523,12 +526,14 @@ async function prepareAssets(job: RenderJob, env: WorkerEnv, jobDir: string): Pr
 function buildPandocArgs(job: RenderJob, env: WorkerEnv, jobDir: string, inputPath: string): string[] {
   // Ordre d'application §6 : table, admonition (syntaxe du contrat),
   // callouts (syntaxe native du template + codebox + tableaux colorés),
-  // assets, codealias, safety EN DERNIER.
+  // assets, metadata (frontmatter : accent, logos, booléens), codealias,
+  // safety EN DERNIER.
   const filters = [
     "table.lua",
     "admonition.lua",
     "callouts.lua",
     "assets.lua",
+    "metadata.lua",
     "codealias.lua",
     "safety.lua",
   ].map((f) => `--lua-filter=${path.join(env.filtersDir, f)}`);
@@ -683,10 +688,14 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
     const deadline = t0 + job.limits.timeoutMs;
     const remaining = (): number => Math.max(1_000, Math.round(deadline - performance.now()));
 
-    /* 2-3. Pandoc (filtres Lua §6 compris dans le processus pandoc). */
+    /* 2-3. Pandoc (filtres Lua §6 compris dans le processus pandoc).
+     * UPLOADS_DIR est transmis explicitement : metadata.lua en a besoin pour
+     * résoudre/copier les logos référencés par le frontmatter (le filtre ne
+     * dépend pas de l'environnement hérité du processus worker). */
     const tPandoc = performance.now();
     const pandocRun = await runCaptured(env.pandocBin, buildPandocArgs(job, env, jobDir, inputPath), {
       cwd: jobDir,
+      env: { UPLOADS_DIR: env.uploadsDir },
       timeoutMs: remaining(),
     });
     timings.pandoc = performance.now() - tPandoc;
