@@ -3,9 +3,13 @@
  * uploadAsset, getAsset).
  *
  * - Type vérifié par MAGIC BYS uniquement (le Content-Type déclaré est ignoré).
- * - Garde : propriétaire (session) OU invité muni d'un jeton de partage ACTIF
- *   en rôle `write` sur ce document (`X-Share-Token`) — extension minimale
- *   acceptée côté front (l'openapi ne définit pas de route guest d'upload).
+ * - Garde upload : propriétaire (session) OU invité muni d'un jeton de partage
+ *   ACTIF en rôle `write` sur ce document (`X-Share-Token`) — extension
+ *   minimale acceptée côté front. Le LISTING (`GET /api/documents/:id/assets`,
+ *   arborescence latérale du SPA) accepte en plus un partage ACTIF en rôle
+ *   `read` : un lecteur doit voir les images (l'aperçu les affiche déjà).
+ *   401 sans session ni jeton ; 403 jeton inactif/étranger ; 404 document
+ *   inconnu (ou étranger à la session, comme GET /api/documents/:id).
  * - `storage_path` déterministe `uploads/<document_id>/<asset_id>.<ext>` :
  *   aucune part du nom d'origine dans le chemin (nom = affichage seulement).
  * - Bornes data-model §3 : ≤ 5 MiB/image, ≤ 10 fichiers/téléversement,
@@ -24,7 +28,7 @@ import { badRequest, conflict, forbidden, notFound, payloadTooLarge, unauthorize
 import { detectImageMime } from "../lib/magic.js";
 import { sha256, tokenHash, uuid } from "../lib/ids.js";
 import { sanitizeFilename } from "../lib/sanitize.js";
-import { countAssets, createAsset, findAssetById, type AssetRow } from "../db/queries/assets.js";
+import { countAssets, createAsset, findAssetById, listAssetsByDocument, type AssetRow } from "../db/queries/assets.js";
 import { findShareByTokenHash, touchShareLastUsed } from "../db/queries/shares.js";
 import { getDocument } from "../db/queries/documents.js";
 import { authenticateFromCookie } from "../auth/sessions.js";
@@ -68,6 +72,41 @@ async function sendAsset(deps: AppDeps, asset: AssetRow, reply: import("fastify"
 
 export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
   const { config, pool } = deps;
+
+  /* --------------------------------------------- listing (arborescence SPA) */
+  // `GET /api/documents/:id/assets` (openapi : listDocumentAssets) — images
+  // du document, tri stable (création croissante). Gardes : session
+  // propriétaire (404 si étranger, comme GET /api/documents/:id) OU jeton de
+  // partage ACTIF en rôle read/write sur ce document. Un lecteur voit les
+  // images (l'aperçu les affiche déjà) ; 401 sans session ni jeton.
+  app.get("/api/documents/:id/assets", async (request) => {
+    const documentId = routeParams<{ id: string }>(request).id;
+    const session = await authenticateFromCookie(pool, config, request);
+    if (session) {
+      await requireDocument(deps, session.userId, documentId, { notFoundIfForeign: true });
+    } else {
+      const headerToken = request.headers["x-share-token"];
+      const token = typeof headerToken === "string" ? headerToken : undefined;
+      if (!token) throw unauthorized("Session ou jeton de partage requis");
+      if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
+      const share = await findShareByTokenHash(pool, tokenHash(token));
+      const active =
+        share &&
+        share.document_id === documentId &&
+        share.revoked_at === null &&
+        (share.expires_at === null || share.expires_at.getTime() > Date.now());
+      if (!active) throw forbidden();
+      await touchShareLastUsed(pool, share.id);
+    }
+    const assets = await listAssetsByDocument(pool, documentId);
+    return assets.map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      mime: a.mime,
+      byteSize: a.byte_size,
+      createdAt: a.created_at.toISOString(),
+    }));
+  });
 
   /* ------------------------------------------------ upload (multipart) */
   app.post("/api/documents/:id/assets", async (request, reply) => {

@@ -73,6 +73,18 @@ export async function findAssetById(pool: Pool, id: string): Promise<AssetRow | 
   return rows[0] ?? null;
 }
 
+/** Images d'un document, tri stable (création croissante, puis id) —
+ *  arborescence latérale du SPA (`GET /api/documents/:id/assets`). */
+export async function listAssetsByDocument(pool: Pool, documentId: string): Promise<AssetRow[]> {
+  const { rows } = await pool.query<AssetRow>(
+    `SELECT id, document_id, filename, mime, byte_size, sha256, storage_path, created_at
+       FROM assets WHERE document_id = $1
+      ORDER BY created_at ASC, id ASC`,
+    [documentId],
+  );
+  return rows;
+}
+
 /** Manifeste pour le payload RenderJob (`relPath` relatif à UPLOADS_DIR). */
 export async function listAssetManifest(pool: Pool, documentId: string): Promise<Array<{ id: string; relPath: string; mime: string; byteSize: number }>> {
   const { rows } = await pool.query<{ id: string; storage_path: string; mime: string; byte_size: string }>(

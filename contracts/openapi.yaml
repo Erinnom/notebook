@@ -268,6 +268,30 @@ paths:
   /api/documents/{id}/assets:
     parameters:
       - $ref: "#/components/parameters/DocId"
+    get:
+      tags: [assets]
+      operationId: listDocumentAssets
+      summary: Lister les images d'un document (arborescence latérale du SPA)
+      description: |
+        Images du document, tri stable par création croissante. Gardes :
+        session **propriétaire** (404 si le document est inconnu ou étranger,
+        comme `GET /api/documents/{id}`) OU jeton de partage **ACTIF** sur ce
+        document en rôle `read` OU `write` (`X-Share-Token` — même extension
+        minimale que `uploadAsset`, élargie au rôle lecture : un lecteur doit
+        voir les images, l'aperçu les affiche déjà). 401 sans session ni
+        jeton ; 403 jeton inactif (révoqué/expiré) ou étranger au document.
+      security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
+      responses:
+        "200":
+          description: Images du document (liste vide si aucune)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AssetSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [assets]
       operationId: uploadAsset
@@ -755,6 +779,17 @@ components:
         byteSize: { type: integer }
         url: { type: string, example: "/api/assets/<id>" }
         markdownRef: { type: string, example: "![alt](asset:<id>)" }
+
+    AssetSummary:
+      type: object
+      description: Élément du listing `GET /api/documents/{id}/assets` (arborescence latérale).
+      required: [id, filename, mime, byteSize, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        mime: { type: string }
+        byteSize: { type: integer }
+        createdAt: { type: string, format: date-time }
 
     Share:
       type: object

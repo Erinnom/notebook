@@ -113,8 +113,11 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
   statut (1 s, plafond 120 — `contracts/render-job.md` §10) ; affichage via `pdfjs-dist`
   rendu en **canvas** dans un conteneur piloté impérativement (pas de seconde iframe —
   cf. §3.3 et web/REPORT-phase2.md).
-- Écrans : inscription/connexion, liste de documents, édition, gestion des partages
-  (création/révocation lien, rôle, expiration), page publique `/s/<token>` pour invités.
+- Écrans : inscription/connexion, liste de documents, édition, arborescence
+  latérale (« Projet » → documents de l'utilisateur → images du document
+  ouvert ; `GET /api/documents/{id}/assets`, openapi `listDocumentAssets`),
+  gestion des partages (création/révocation lien, rôle, expiration), page
+  publique `/s/<token>` pour invités (section Images uniquement).
 
 ### 2.4 `infra` (INFRA)
 
