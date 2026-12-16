@@ -61,6 +61,30 @@ describe('YamlHeaderPanel', () => {
     expect(fields.theme).toBe('sobre');
   });
 
+  it('« Page de garde » : case à cocher du groupe Structure (titlepage)', () => {
+    // Défaut décochée (document sans `titlepage:`).
+    const { container: vierge } = render(
+      <YamlHeaderPanel yaml={YAML} onClose={() => undefined} onSave={() => undefined} />,
+    );
+    const titlepage = vierge.querySelector('#yaml-titlepage') as HTMLInputElement;
+    expect(titlepage.checked).toBe(false);
+    expect(titlepage.closest('fieldset')?.querySelector('legend')?.textContent).toBe('Structure');
+
+    // YAML porteur de `titlepage: true` → case cochée (reflet de l'état).
+    const { container: porteur } = render(
+      <YamlHeaderPanel yaml={'title: X\ntitlepage: true'} onClose={() => undefined} onSave={() => undefined} />,
+    );
+    expect((porteur.querySelector('#yaml-titlepage') as HTMLInputElement).checked).toBe(true);
+
+    // L'activation est transmise au parent via « Appliquer ».
+    const onSave = vi.fn();
+    const { container } = render(<YamlHeaderPanel yaml={YAML} onClose={() => undefined} onSave={onSave} />);
+    fireEvent.click(container.querySelector('#yaml-titlepage') as HTMLInputElement);
+    fireEvent.click(container.querySelector('[data-testid="yaml-apply"]') as HTMLElement);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].titlepage).toBe(true);
+  });
+
   it('resynchronisation : le yaml changeant ailleurs met à jour le draft (non modifié)', async () => {
     const { rerender } = render(
       <YamlHeaderPanel yaml={YAML} onClose={() => undefined} onSave={() => undefined} />,

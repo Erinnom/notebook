@@ -110,6 +110,17 @@ describe('frontmatter — parse', () => {
     expect(fields.numberSections).toBe(false);
   });
 
+  it('titlepage : booléen « page de garde », défaut FALSE (hors préremplissage)', () => {
+    expect(parseFields('---\ntitlepage: true\n---\n').titlepage).toBe(true);
+    expect(parseFields('---\ntitlepage: false\n---\n').titlepage).toBe(false);
+    // Défaut FALSE : absent des valeurs par défaut du template (`emptyFields`
+    // et `DEFAULT_YAML_FIELDS` portent false — le worker ne produit la page
+    // de garde que si la clé est vraie, template.latex L171).
+    expect(emptyFields().titlepage).toBe(false);
+    expect(DEFAULT_YAML_FIELDS.titlepage).toBe(false);
+    expect(serializeYaml(DEFAULT_YAML_FIELDS, null)).not.toContain('titlepage');
+  });
+
   it('pas de bloc → champs vides', () => {
     const fields = parseFields('# Seulement du corps\n');
     expect(fields).toEqual(emptyFields());
@@ -166,6 +177,17 @@ describe('frontmatter — sérialisation (round-trip via la Y.Map)', () => {
     expect(yaml).toContain('  - Alice');
     expect(yaml).toContain('toc: true');
     expect(parseFieldsFromYaml(yaml)).toEqual(fields);
+  });
+
+  it('titlepage : round-trip — vrai → clé présente, faux → clé retirée', () => {
+    const fields = { ...emptyFields(), titlepage: true };
+    const yaml = serializeYaml(fields, null);
+    expect(yaml).toContain('titlepage: true');
+    expect(parseFieldsFromYaml(yaml).titlepage).toBe(true);
+    // Faux → clé retirée du YAML (règle générique des booléens : l'absence
+    // vaut faux côté template pandoc).
+    fields.titlepage = false;
+    expect(serializeYaml(fields, null)).toBeNull();
   });
 
   it('serializeFrontmatter (variante markdown complet) reste compatible', () => {

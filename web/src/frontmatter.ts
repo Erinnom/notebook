@@ -59,6 +59,7 @@ export interface FrontmatterFields {
   confidentiality: string;
   copyright: string;
   // Structure
+  titlepage: boolean;
   toc: boolean;
   tocDepth: string;
   tocTitle: string;
@@ -86,6 +87,7 @@ export function emptyFields(): FrontmatterFields {
     version: '',
     confidentiality: '',
     copyright: '',
+    titlepage: false,
     toc: false,
     tocDepth: '',
     tocTitle: '',
@@ -127,6 +129,11 @@ export function emptyFields(): FrontmatterFields {
  * template les affiche vides (`\title{$title$}`, `\author{$for(author)…}`) ;
  * l'accent retombe sur la palette du thème et le thème sur `default`
  * (clé `theme:` hors allowlist → repli côté worker).
+ *
+ * `titlepage` : FALSE par défaut (valeur de `emptyFields`) — le template
+ * (template.latex L171 : `$if(titlepage)$ \tplMakeCover{…}`) ne produit de
+ * page de garde QUE si la clé est vraie ; l'utilisateur l'active dans le
+ * groupe « Structure » du panneau (« Page de garde »).
  */
 export const DEFAULT_YAML_FIELDS: FrontmatterFields = {
   ...emptyFields(),
@@ -314,6 +321,7 @@ const KNOWN_KEYS = new Set([
   'version',
   'confidentiality',
   'copyright',
+  'titlepage',
   'toc',
   'toc-depth',
   'toc-title',
@@ -362,6 +370,9 @@ export function parseFields(markdown: string): FrontmatterFields {
         break;
       case 'copyright':
         fields.copyright = entryScalar(entry);
+        break;
+      case 'titlepage':
+        fields.titlepage = entryBool(entry);
         break;
       case 'toc':
         fields.toc = entryBool(entry);
@@ -446,6 +457,7 @@ const CANONICAL_ORDER: Array<{ key: string; field: keyof FrontmatterFields }> = 
   { key: 'version', field: 'version' },
   { key: 'confidentiality', field: 'confidentiality' },
   { key: 'copyright', field: 'copyright' },
+  { key: 'titlepage', field: 'titlepage' },
   { key: 'toc', field: 'toc' },
   { key: 'toc-depth', field: 'tocDepth' },
   { key: 'toc-title', field: 'tocTitle' },

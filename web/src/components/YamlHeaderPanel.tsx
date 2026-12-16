@@ -149,6 +149,17 @@ export function YamlHeaderPanel({ yaml, onClose, onSave }: YamlHeaderPanelProps)
           <fieldset>
             <legend>Structure</legend>
             <div className="nb-field nb-field--check">
+              <label htmlFor="yaml-titlepage">
+                <input
+                  id="yaml-titlepage"
+                  type="checkbox"
+                  checked={draft.titlepage}
+                  onChange={(event) => set('titlepage', event.target.checked)}
+                />
+                Page de garde
+              </label>
+            </div>
+            <div className="nb-field nb-field--check">
               <label htmlFor="yaml-toc">
                 <input
                   id="yaml-toc"
