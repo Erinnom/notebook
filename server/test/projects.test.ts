@@ -1,0 +1,342 @@
+/**
+ * test/projects.test.ts — couche projets (décision D16) :
+ *  - projet par défaut « Mes documents » créé à la demande (compte neuf) ;
+ *  - CRUD projets (création, renommage, validations) ;
+ *  - documents rattachés à la création (projet explicite OU défaut) ;
+ *  - déplacement d'un document (PATCH projectId) + filtre de liste ;
+ *  - suppression d'un projet : réaffectation des documents (jamais en
+ *    cascade), « Mes documents » recréé si dernier projet ;
+ *  - backfill de la migration 002 (comptes/documents existants).
+ *
+ * Conteneurs réels (nb-pg / nb-redis) via la fixture partagée.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runMigrations } from "../src/db/migrate.js";
+import {
+  apiCall,
+  MIGRATIONS_DIR,
+  registerSession,
+  startTestEnv,
+  stopTestEnv,
+  truncateAll,
+  type Session,
+  type TestEnv,
+} from "./helpers.js";
+
+interface ProjectJson {
+  id: string;
+  name: string;
+  createdAt?: string;
+  updatedAt: string;
+  documentCount?: number;
+}
+
+describe("couche projets", () => {
+  let env: TestEnv;
+  let app: TestEnv["app"];
+  let pool: TestEnv["pool"];
+  let alice: Session;
+
+  beforeAll(async () => {
+    env = await startTestEnv();
+    app = env.app;
+    pool = env.pool;
+  });
+
+  afterAll(async () => {
+    await stopTestEnv(env);
+  });
+
+  beforeEach(async () => {
+    await truncateAll(pool);
+    alice = await registerSession(app, "alice@test.local", "alice-password-1", "Alice");
+  });
+
+  /** Liste des projets de la session (200 attendu — sinon échec explicite). */
+  async function listProjects(session: Session): Promise<ProjectJson[]> {
+    const res = await apiCall(app, "GET", "/api/projects", { session });
+    expect(res.statusCode).toBe(200);
+    return res.json().items as ProjectJson[];
+  }
+
+  /** Crée un projet et retourne son id. */
+  async function createProject(session: Session, name: string): Promise<string> {
+    const res = await apiCall(app, "POST", "/api/projects", { session, body: { name } });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as ProjectJson).id;
+  }
+
+  /* ------------------------------------------------- compte neuf / défaut */
+
+  it("compte neuf : « Mes documents » créé à la demande (liste jamais vide)", async () => {
+    const items = await listProjects(alice);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.name).toBe("Mes documents");
+    expect(items[0]!.documentCount).toBe(0);
+    expect(typeof items[0]!.updatedAt).toBe("string");
+
+    // Idempotent : un second GET ne duplique pas le projet.
+    const again = await listProjects(alice);
+    expect(again).toHaveLength(1);
+
+    // Un autre compte neuf a SON propre projet par défaut.
+    const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+    const bobsItems = await listProjects(bob);
+    expect(bobsItems).toHaveLength(1);
+    expect(bobsItems[0]!.name).toBe("Mes documents");
+    expect(bobsItems[0]!.id).not.toBe(items[0]!.id);
+  });
+
+  it("création + renommage de projets ; validations du nom", async () => {
+    // Le projet par défaut « Mes documents » est créé à la demande (D16) :
+    // première visite (GET /api/projects) → il apparaît.
+    await listProjects(alice);
+    const alpha = await createProject(alice, "Alpha");
+    expect(alpha).toBeTruthy();
+
+    const items = await listProjects(alice);
+    expect(items.map((p) => p.name).sort()).toEqual(["Alpha", "Mes documents"]);
+
+    const renamed = await apiCall(app, "PATCH", `/api/projects/${alpha}`, {
+      session: alice,
+      body: { name: "Alpha bis" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect((renamed.json() as ProjectJson).name).toBe("Alpha bis");
+
+    // Tri : modification décroissante — le projet vient d'être renommé
+    // (updated_at frais) et passe premier.
+    const after = await listProjects(alice);
+    expect(after[0]!.name).toBe("Alpha bis");
+
+    // Nom vide / trop long → 400.
+    const empty = await apiCall(app, "POST", "/api/projects", { session: alice, body: { name: "   " } });
+    expect(empty.statusCode).toBe(400);
+    const long = await apiCall(app, "POST", "/api/projects", {
+      session: alice,
+      body: { name: "x".repeat(81) },
+    });
+    expect(long.statusCode).toBe(400);
+
+    // Projet d'autrui : 404 (indistinguable d'un inexistant).
+    const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+    const foreign = await apiCall(app, "PATCH", `/api/projects/${alpha}`, {
+      session: bob,
+      body: { name: "Pilfé" },
+    });
+    expect(foreign.statusCode).toBe(404);
+    const foreignDelete = await apiCall(app, "DELETE", `/api/projects/${alpha}`, { session: bob });
+    expect(foreignDelete.statusCode).toBe(404);
+  });
+
+  /* --------------------------------------------- documents et projets */
+
+  it("création d'un document : projet explicite ou défaut ; filtre de liste", async () => {
+    await listProjects(alice); // garantit le projet par défaut
+    const alpha = await createProject(alice, "Alpha");
+
+    // Projet explicite.
+    const inAlpha = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Dans Alpha", projectId: alpha },
+    });
+    expect(inAlpha.statusCode).toBe(201);
+    expect((inAlpha.json() as { projectId: string }).projectId).toBe(alpha);
+
+    // Sans projectId → projet par défaut (« Mes documents », le plus ancien).
+    const defaultDoc = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Par défaut" },
+    });
+    expect(defaultDoc.statusCode).toBe(201);
+    const projects = await listProjects(alice);
+    const mesDocs = projects.find((p) => p.name === "Mes documents")!;
+    expect((defaultDoc.json() as { projectId: string }).projectId).toBe(mesDocs.id);
+
+    // Projet d'autrui → 404 (pas de rattachement possible hors compte).
+    const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+    await listProjects(bob);
+    const foreign = await apiCall(app, "POST", "/api/documents", {
+      session: bob,
+      body: { title: "Chez Alice ?", projectId: alpha },
+    });
+    expect(foreign.statusCode).toBe(404);
+
+    // Filtre ?projectId= : uniquement les documents du projet.
+    const filtered = await apiCall(app, "GET", `/api/documents?projectId=${alpha}`, { session: alice });
+    expect(filtered.statusCode).toBe(200);
+    expect(filtered.json().items).toHaveLength(1);
+    expect(filtered.json().items[0].title).toBe("Dans Alpha");
+
+    // Comptes de documents par projet (GET /api/projects).
+    const counts = new Map((await listProjects(alice)).map((p) => [p.id, p.documentCount]));
+    expect(counts.get(alpha)).toBe(1);
+    expect(counts.get(mesDocs.id)).toBe(1);
+  });
+
+  it("déplacement d'un document (PATCH projectId)", async () => {
+    await listProjects(alice);
+    const alpha = await createProject(alice, "Alpha");
+    const beta = await createProject(alice, "Beta");
+
+    const created = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Nomade", projectId: alpha },
+    });
+    expect(created.statusCode).toBe(201);
+    const id = (created.json() as { id: string }).id;
+
+    // Déplacement vers Beta.
+    const moved = await apiCall(app, "PATCH", `/api/documents/${id}`, {
+      session: alice,
+      body: { projectId: beta },
+    });
+    expect(moved.statusCode).toBe(200);
+    expect((moved.json() as { projectId: string }).projectId).toBe(beta);
+
+    // Les listes par projet suivent le déplacement.
+    const inBeta = await apiCall(app, "GET", `/api/documents?projectId=${beta}`, { session: alice });
+    expect(inBeta.json().items.map((i: { id: string }) => i.id)).toContain(id);
+    const inAlpha = await apiCall(app, "GET", `/api/documents?projectId=${alpha}`, { session: alice });
+    expect(inAlpha.json().items).toHaveLength(0);
+
+    // Renommage ET déplacement combinés.
+    const both = await apiCall(app, "PATCH", `/api/documents/${id}`, {
+      session: alice,
+      body: { title: "Nomade bis", projectId: alpha },
+    });
+    expect(both.statusCode).toBe(200);
+    expect((both.json() as { title: string }).title).toBe("Nomade bis");
+    expect((both.json() as { projectId: string }).projectId).toBe(alpha);
+
+    // Projet d'autrui → 404 ; corps vide → 400.
+    const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
+    const bobsItems = await listProjects(bob);
+    const foreignMove = await apiCall(app, "PATCH", `/api/documents/${id}`, {
+      session: alice,
+      body: { projectId: bobsItems[0]!.id },
+    });
+    expect(foreignMove.statusCode).toBe(404);
+    const emptyPatch = await apiCall(app, "PATCH", `/api/documents/${id}`, {
+      session: alice,
+      body: {},
+    });
+    expect(emptyPatch.statusCode).toBe(400);
+  });
+
+  /* ------------------------------------------------- suppression projet */
+
+  it("suppression d'un projet : documents réaffectés, jamais supprimés", async () => {
+    const mesDocs = (await listProjects(alice))[0]!; // le plus ancien
+    const alpha = await createProject(alice, "Alpha");
+    const beta = await createProject(alice, "Beta");
+
+    const docAlpha = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc Alpha", projectId: alpha },
+    });
+    const docBeta = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc Beta", projectId: beta },
+    });
+    expect(docAlpha.statusCode).toBe(201);
+    expect(docBeta.statusCode).toBe(201);
+    const alphaDocId = (docAlpha.json() as { id: string }).id;
+    const betaDocId = (docBeta.json() as { id: string }).id;
+
+    // Suppression d'Alpha → son document rejoint le projet le plus ancien
+    // RESTANT (« Mes documents »), pas Beta.
+    const deleted = await apiCall(app, "DELETE", `/api/projects/${alpha}`, { session: alice });
+    expect(deleted.statusCode).toBe(204);
+
+    const still = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
+    expect(still.statusCode).toBe(200);
+    expect((still.json() as { projectId: string }).projectId).toBe(mesDocs.id);
+
+    const remaining = await listProjects(alice);
+    expect(remaining.map((p) => p.name).sort()).toEqual(["Beta", "Mes documents"]);
+    const mesDocsAfter = remaining.find((p) => p.id === mesDocs.id)!;
+    expect(mesDocsAfter.documentCount).toBe(1); // « Doc Alpha » réaffecté.
+
+    // Suppression de « Mes documents » → « Doc Alpha » rejoint le projet le
+    // plus ancien restant (Beta).
+    const secondDeleted = await apiCall(app, "DELETE", `/api/projects/${mesDocs.id}`, { session: alice });
+    expect(secondDeleted.statusCode).toBe(204);
+    const alphaDoc = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
+    expect(alphaDoc.statusCode).toBe(200); // JAMAIS supprimé en cascade.
+    expect((alphaDoc.json() as { projectId: string }).projectId).toBe(beta);
+
+    // Suppression du DERNIER projet (Beta) : un « Mes documents » neuf est
+    // recréé et les deux documents (« Doc Beta » ET « Doc Alpha » réaffecté
+    // à Beta à l'étape précédente) y sont réaffectés.
+    const lastDeleted = await apiCall(app, "DELETE", `/api/projects/${beta}`, { session: alice });
+    expect(lastDeleted.statusCode).toBe(204);
+
+    const afterLast = await listProjects(alice);
+    expect(afterLast).toHaveLength(1);
+    const recreated = afterLast[0]!;
+    expect(recreated.name).toBe("Mes documents");
+
+    const betaDoc = await apiCall(app, "GET", `/api/documents/${betaDocId}`, { session: alice });
+    expect(betaDoc.statusCode).toBe(200); // JAMAIS supprimé en cascade.
+    expect((betaDoc.json() as { projectId: string }).projectId).toBe(recreated.id);
+    const alphaDocAgain = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
+    expect(alphaDocAgain.statusCode).toBe(200);
+    expect((alphaDocAgain.json() as { projectId: string }).projectId).toBe(recreated.id);
+    expect(recreated.documentCount).toBe(2);
+
+    // Suppression d'un projet déjà supprimé → 404.
+    const twice = await apiCall(app, "DELETE", `/api/projects/${beta}`, { session: alice });
+    expect(twice.statusCode).toBe(404);
+  });
+
+  /* ---------------------------------------------------- backfill 002 */
+
+  it("backfill : comptes et documents existants rejoignent « Mes documents »", async () => {
+    // État « pré-projets » : un utilisateur et ses documents SANS projet,
+    // insérés directement en SQL (comme avant la migration 002).
+    await truncateAll(pool);
+    const { rows: userRows } = await pool.query<{ id: string }>(
+      "INSERT INTO users (email, password_hash, pseudo) VALUES ($1, $2, $3) RETURNING id",
+      ["legacy@test.local", "hash-argon2id", "Legacy"],
+    );
+    const legacyUser = userRows[0]!.id;
+    for (const title of ["Vieux doc 1", "Vieux doc 2"]) {
+      await pool.query(
+        "INSERT INTO documents (owner_id, title, project_id) VALUES ($1, $2, NULL)",
+        [legacyUser, title],
+      );
+    }
+
+    // Rejeu de la migration 002 (retirée du journal des versions) : les
+    // gardes SQL la rendent rejouable — c'est le scénario du déploiement
+    // sur une base existante.
+    await pool.query("DELETE FROM schema_migrations WHERE version = $1", ["002_projects"]);
+    const applied = await runMigrations(pool, MIGRATIONS_DIR);
+    expect(applied).toContain("002_projects");
+
+    const { rows: projects } = await pool.query<{ id: string; name: string }>(
+      "SELECT id, name FROM projects WHERE owner_id = $1",
+      [legacyUser],
+    );
+    expect(projects).toHaveLength(1);
+    expect(projects[0]!.name).toBe("Mes documents");
+
+    const { rows: docs } = await pool.query<{ project_id: string }>(
+      "SELECT project_id FROM documents WHERE owner_id = $1",
+      [legacyUser],
+    );
+    expect(docs).toHaveLength(2);
+    for (const doc of docs) expect(doc.project_id).toBe(projects[0]!.id);
+
+    // Idempotence : un second passage ne rejoue rien (journal déjà à jour).
+    const again = await runMigrations(pool, MIGRATIONS_DIR);
+    expect(again).not.toContain("002_projects");
+    const { rows: projectsAfter } = await pool.query<{ id: string }>(
+      "SELECT id FROM projects WHERE owner_id = $1",
+      [legacyUser],
+    );
+    expect(projectsAfter).toHaveLength(1); // pas de doublon.
+  });
+});

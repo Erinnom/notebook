@@ -24,6 +24,7 @@ import { authRoutes } from "./routes/auth.js";
 import { documentRoutes } from "./routes/documents.js";
 import { guestRoutes } from "./routes/guest.js";
 import { healthRoutes } from "./routes/health.js";
+import { projectRoutes } from "./routes/projects.js";
 import { renderRoutes } from "./routes/render.js";
 import { shareRoutes } from "./routes/shares.js";
 
@@ -143,6 +144,7 @@ export async function buildApp(
   await registerErrorHandlers(app);
   await healthRoutes(app, deps);
   await authRoutes(app, deps);
+  await projectRoutes(app, deps);
   await documentRoutes(app, deps);
   await shareRoutes(app, deps);
   await assetRoutes(app, deps);

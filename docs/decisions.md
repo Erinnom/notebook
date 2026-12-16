@@ -254,3 +254,39 @@ job** en `asset:<id>` (le document stocké et le client gardent leurs URLs ;
   paierait le téléchargement à chaque frappe côté client et gonflerait le payload
   (2 MiB max) ; le cache server par (document, URL) ne re-télécharge qu'à la première
   référence.
+
+### D16 — Les documents appartiennent à des projets
+La page principale authentifiée devient « Mes Projets » : un utilisateur organise
+ses documents en **projets** (conteneurs nommés). Migration `002_projects.sql` :
+table `projects` (owner en cascade, nom 1..80, horodatages) +
+`documents.project_id` nullable ; la page principale (`/dashboard`) liste les
+projets (nom, nombre de documents, date de modification), et la vue projet
+(`/projects/:id`) ne liste QUE les documents de ce projet — aucun écrasement
+inter-projets nulle part (liste, arborescence latérale incluse).
+
+- **Projet par défaut « Mes documents »** : créé À LA DEMANDE
+  (`ensureDefaultProject` — projet le plus ancien de l'utilisateur, sinon création)
+  au premier `GET /api/projects` ou à la première création de document sans
+  projet ; la migration backfill le même projet pour les comptes existants et
+  n'attache que des documents SANS projet (`WHERE project_id IS NULL`), la
+  migration étant gardée (`IF NOT EXISTS`) pour rester rejouable. Choix assumé :
+  pas de hook à l'inscription — un compte neuf n'a pas besoin d'un projet avant
+  sa première interaction ; race tolérée (deux créations concurrentes → deux
+  projets, le plus ancien faisant foi).
+- **Création de document** : projet obligatoire — `projectId` explicite
+  (propriété vérifiée, sinon 404) ou le projet le plus ancien de l'utilisateur
+  par défaut. **Déplacement** : `PATCH /api/documents/:id` accepte `projectId`
+  (au moins un champ avec `title`).
+- **Suppression de projet** : les documents sont réaffectés au projet le plus
+  ancien restant, ou à un « Mes documents » recréé si c'était le dernier
+  (transaction unique, `FOR UPDATE`) — **jamais de cascade** sur les documents ;
+  la FK `ON DELETE SET NULL` n'est qu'un filet pour une suppression SQL directe.
+- **Confidentialité** : projet d'autrui → 404 (indistinguable d'un inexistant).
+- **Front** : « Mes Projets » (`/dashboard`) : créer/renommer/supprimer (avec
+  confirmation) ; vue projet : documents du projet + « Nouveau document » (crée
+  dans CE projet) ; page document : fil d'Ariane « Projets › <projet> ›
+  <document> » + sélecteur natif « Déplacer vers… » ; l'invité (`/s/:token`) ne
+  voit aucun arbre de projets.
+- Alternative écartée : projet obligatoire à la création (pas de défaut) —
+  rendrait l'API pénible pour un client automatisé et l'UX « créer un document »
+  sans choix ; le défaut « premier projet » garde le parcours le plus court.

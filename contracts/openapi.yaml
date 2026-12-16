@@ -156,6 +156,108 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  # ---------------------------------------------------------------- projets
+  /api/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: "Mes projets (tri : modification décroissante)"
+      description: >-
+        Liste les projets de l'utilisateur avec le nombre de documents actifs
+        de chacun. Le projet par défaut « Mes documents » est créé à la
+        demande si l'utilisateur n'en a aucun (décision D16) : la liste n'est
+        jamais vide.
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Liste des projets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProjectSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Créer un projet
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "201":
+          description: Projet créé
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      tags: [projects]
+      operationId: renameProject
+      summary: Renommer un projet
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "200":
+          description: Projet mis à jour
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Projet introuvable (ou d'un autre utilisateur)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      summary: Supprimer un projet (documents réaffectés, jamais supprimés)
+      description: >-
+        Les documents du projet sont réaffectés au projet le plus ancien
+        restant du même propriétaire ou, à défaut, à un « Mes documents »
+        fraîchement créé (décision D16). Aucun document n'est supprimé.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Projet supprimé (documents réaffectés) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Projet introuvable (ou d'un autre utilisateur)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   # ---------------------------------------------------------------- documents
   /api/documents:
     get:
@@ -168,6 +270,10 @@ paths:
           in: query
           schema: { type: string, maxLength: 200 }
           description: Recherche dans le titre et `content_md`
+        - name: projectId
+          in: query
+          schema: { type: string, format: uuid }
+          description: Filtre — documents du projet uniquement (décision D16)
         - name: cursor
           in: query
           schema: { type: string }
@@ -204,13 +310,22 @@ paths:
               properties:
                 title: { type: string, minLength: 1, maxLength: 200 }
                 markdown: { type: string, maxLength: 2097152, default: "" }
+                projectId:
+                  type: string
+                  format: uuid
+                  description: >-
+                    Projet de rattachement (décision D16). Absent → le projet
+                    par défaut de l'utilisateur (« Mes documents », créé à la
+                    demande si aucun) ; projet d'un autre utilisateur → 404.
       responses:
         "201":
           description: Document créé
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Document" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/documents/{id}:
     parameters:
@@ -231,7 +346,7 @@ paths:
     patch:
       tags: [documents]
       operationId: updateDocument
-      summary: Renommer (titre)
+      summary: Renommer (titre) et/ou déplacer vers un autre projet
       security: [{ sessionCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -241,25 +356,32 @@ paths:
           application/json:
             schema:
               type: object
-              required: [title]
+              description: Au moins un champ parmi `title` et `projectId`.
               properties:
                 title: { type: string, minLength: 1, maxLength: 200 }
+                projectId:
+                  type: string
+                  format: uuid
+                  description: >-
+                    Déplacement vers un autre projet (décision D16) ; projet
+                    d'un autre utilisateur → 404.
       responses:
         "200":
           description: Document mis à jour
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Document" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [documents]
-      operationId: updateDocument
-      summary: Renommer (titre)
+      operationId: deleteDocument
+      summary: Mettre à la corbeille
       security: [{ sessionCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
-      requestBody:
+      responses:
         "204": { description: Supprimé (corbeille) }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -660,6 +782,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ShareToken:
       name: token
       in: path
@@ -760,12 +887,38 @@ components:
         updatedAt: { type: string, format: date-time }
         ownerPseudo: { type: string }
 
+    Project:
+      type: object
+      required: [id, name, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectSummary:
+      description: "Élément du listing `GET /api/projects` (tri : modification décroissante)."
+      type: object
+      required: [id, name, documentCount, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        documentCount:
+          type: integer
+          description: Nombre de documents actifs (corbeille exclue) du projet
+        updatedAt: { type: string, format: date-time }
+
     Document:
       allOf:
         - $ref: "#/components/schemas/DocumentMeta"
         - type: object
           properties:
             ownerId: { type: string, format: uuid }
+            projectId:
+              type: string
+              format: uuid
+              nullable: true
+              description: Projet de rattachement (décision D16) — `null` uniquement pour des données antérieures à la migration 002 non rattachées.
             shareCount: { type: integer }
             latestPdfJobId: { type: string, format: uuid, nullable: true }
 

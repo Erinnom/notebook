@@ -63,6 +63,11 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 - **Fastify 5** : API REST (`/api/*`, voir `contracts/openapi.yaml`), cookies de
   session, CSRF, rate limiting, upload d'images, distribution de la SPA (`@fastify/static`,
   fallback `index.html` pour le routage client).
+- **Couche projets** (décision D16) : `/api/projects` (lister/créer/renommer/supprimer)
+  et rattachement des documents (`documents.project_id`, création avec projet
+  explicite ou défaut « Mes documents » créé à la demande, déplacement via
+  `PATCH /api/documents/:id`) ; la suppression d'un projet réaffecte ses documents
+  (jamais de cascade — data-model §2.6).
 - **Hocuspocus 4** (mode attaché, crossws) : synchronisation Yjs temps réel sur `/collab`,
   Awareness (curseurs), persistance `yjs_state` via les hooks de premier niveau
   `onLoadDocument` (`applyUpdateV2`) / `onStoreDocument` (`encodeStateAsUpdateV2` +

@@ -10,6 +10,7 @@ export interface DocumentRow {
   id: string;
   owner_id: string;
   title: string;
+  project_id: string | null;
   yjs_state: Buffer | null;
   content_md: string | null;
   latest_pdf_job_id: string | null;
@@ -27,6 +28,7 @@ export interface DocumentMetaRow {
 
 export interface ListOptions {
   q?: string;
+  projectId?: string;
   cursor?: { t: Date; id: string } | null;
   limit: number;
 }
@@ -41,14 +43,14 @@ export async function countActiveDocuments(pool: Pool, ownerId: string): Promise
 
 export async function createDocument(
   pool: Pool,
-  input: { ownerId: string; title: string; yjsState: Buffer | null; contentMd: string | null },
+  input: { ownerId: string; title: string; projectId: string; yjsState: Buffer | null; contentMd: string | null },
 ): Promise<DocumentRow> {
   const { rows } = await pool.query<DocumentRow>(
-    `INSERT INTO documents (owner_id, title, yjs_state, content_md)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, owner_id, title, yjs_state, content_md, latest_pdf_job_id,
+    `INSERT INTO documents (owner_id, title, project_id, yjs_state, content_md)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, owner_id, title, project_id, yjs_state, content_md, latest_pdf_job_id,
                created_at, updated_at, deleted_at`,
-    [input.ownerId, input.title, input.yjsState, input.contentMd],
+    [input.ownerId, input.title, input.projectId, input.yjsState, input.contentMd],
   );
   return rows[0]!;
 }
@@ -59,6 +61,10 @@ export async function listDocuments(pool: Pool, ownerId: string, opts: ListOptio
   if (opts.q) {
     params.push(`%${opts.q}%`);
     where += ` AND (d.title ILIKE $${params.length} OR d.content_md ILIKE $${params.length})`;
+  }
+  if (opts.projectId) {
+    params.push(opts.projectId);
+    where += ` AND d.project_id = $${params.length}`;
   }
   if (opts.cursor) {
     params.push(opts.cursor.t, opts.cursor.id);
@@ -101,7 +107,7 @@ export function decodeCursor(cursor: string): { t: Date; id: string } | null {
 /** Document non supprimé, avec le nombre de partages actifs. */
 export async function getDocument(pool: Pool, id: string): Promise<(DocumentRow & { share_count: number }) | null> {
   const { rows } = await pool.query<DocumentRow & { share_count: string }>(
-    `SELECT d.id, d.owner_id, d.title, d.yjs_state, d.content_md, d.latest_pdf_job_id,
+    `SELECT d.id, d.owner_id, d.title, d.project_id, d.yjs_state, d.content_md, d.latest_pdf_job_id,
             d.created_at, d.updated_at, d.deleted_at,
             (SELECT count(*)::text FROM shares s
               WHERE s.document_id = d.id AND s.revoked_at IS NULL) AS share_count
@@ -118,9 +124,40 @@ export async function updateDocumentTitle(pool: Pool, id: string, title: string)
   const { rows } = await pool.query<DocumentRow>(
     `UPDATE documents SET title = $2, updated_at = now()
       WHERE id = $1 AND deleted_at IS NULL
-      RETURNING id, owner_id, title, yjs_state, content_md, latest_pdf_job_id,
+      RETURNING id, owner_id, title, project_id, yjs_state, content_md, latest_pdf_job_id,
                 created_at, updated_at, deleted_at`,
     [id, title],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Met à jour titre ET/OU projet d'un document (PATCH — décision D16) : les
+ * champs fournis uniquement, `updated_at` toujours rafraîchi (un déplacement
+ * remonte le document en tête des listes).
+ */
+export async function updateDocumentFields(
+  pool: Pool,
+  id: string,
+  fields: { title?: string; projectId?: string },
+): Promise<DocumentRow | null> {
+  const sets: string[] = [];
+  const params: unknown[] = [id];
+  if (fields.title !== undefined) {
+    params.push(fields.title);
+    sets.push(`title = $${params.length}`);
+  }
+  if (fields.projectId !== undefined) {
+    params.push(fields.projectId);
+    sets.push(`project_id = $${params.length}`);
+  }
+  if (sets.length === 0) return getDocument(pool, id);
+  const { rows } = await pool.query<DocumentRow>(
+    `UPDATE documents SET ${sets.join(", ")}, updated_at = now()
+      WHERE id = $1 AND deleted_at IS NULL
+      RETURNING id, owner_id, title, project_id, yjs_state, content_md, latest_pdf_job_id,
+                created_at, updated_at, deleted_at`,
+    params,
   );
   return rows[0] ?? null;
 }

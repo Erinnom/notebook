@@ -97,6 +97,42 @@ CREATE INDEX render_jobs_document_idx ON render_jobs (document_id, created_at DE
 ALTER TABLE documents
   ADD CONSTRAINT documents_latest_pdf_job_fk
   FOREIGN KEY (latest_pdf_job_id) REFERENCES render_jobs(id) ON DELETE SET NULL;
+
+-- 002_projects.sql -----------------------------------------------------------
+-- Couche « projets » (décision D16) : conteneur de documents. Le projet par
+-- défaut « Mes documents » est créé À LA DEMANDE (ensureDefaultProject) —
+-- point d'attribution du premier projet des nouveaux comptes — et par le
+-- backfill ci-dessous pour les comptes existants.
+
+CREATE TABLE IF NOT EXISTS projects (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS projects_owner_updated_idx ON projects (owner_id, updated_at DESC);
+
+-- Rattachement d'un document à son projet. NULLABLE : les documents antérieurs
+-- restent NULL jusqu'au backfill ; toute création via l'API attribue un projet.
+-- La suppression d'un projet ne supprime JAMAIS ses documents : la route les
+-- réaffecte (transaction) ; SET NULL n'est qu'un filet SQL direct.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS documents_project_idx ON documents (project_id);
+
+-- Backfill (idempotent — gardes WHERE/IF NOT EXISTS) :
+-- 1. un projet « Mes documents » par utilisateur sans projet ;
+-- 2. chaque document sans projet rejoint le projet le plus ancien de son
+--    propriétaire.
+INSERT INTO projects (owner_id, name)
+SELECT u.id, 'Mes documents' FROM users u
+ WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.owner_id = u.id);
+
+UPDATE documents d
+   SET project_id = p.id
+  FROM (SELECT DISTINCT ON (owner_id) id, owner_id FROM projects
+         ORDER BY owner_id, created_at ASC, id ASC) p
+ WHERE d.project_id IS NULL AND p.owner_id = d.owner_id;
 ```
 
 ## 2. Règles d'usage
@@ -169,6 +205,23 @@ ALTER TABLE documents
   > qui lit `render_jobs` (maj par le server à la complétion détectée par polling
   > Redis côté server, ou événement BullMQ). Décision : le server écoute les
   > événements BullMQ (`completed`, `failed`) pour maj `render_jobs`.
+
+### 2.6 Projets (décision D16)
+
+- Un document appartient à un **projet** (`documents.project_id`) ; un projet
+  appartient à un utilisateur (`projects.owner_id`, cascade sur suppression du
+  compte).
+- **Projet par défaut « Mes documents »** : créé À LA DEMANDE (`ensureDefaultProject`)
+  — au premier `GET /api/projects` ou à la première création de document sans
+  `projectId` ; backfill du même nom pour les comptes existants (migration 002).
+- **Création de document** : projet obligatoire — `projectId` explicite (propriété
+  vérifiée, sinon 404) OU le projet le plus ancien de l'utilisateur (défaut).
+- **Suppression de projet** : les documents sont réaffectés au projet le plus
+  ancien restant du même propriétaire, ou à un « Mes documents » fraîchement créé
+  si c'était le dernier (transaction unique). **Jamais de suppression en cascade**
+  des documents.
+- Un projet d'un autre utilisateur est indistinguable d'un projet inexistant
+  (404 — pas d'énumération possible).
 
 ## 3. Volume et bornes (anti-abus)
 

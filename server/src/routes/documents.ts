@@ -18,8 +18,9 @@ import {
   decodeCursor,
   listDocuments,
   softDeleteDocument,
-  updateDocumentTitle,
+  updateDocumentFields,
 } from "../db/queries/documents.js";
+import { ensureDefaultProject, getProject } from "../db/queries/projects.js";
 import { findActivePdf, findLatestDonePdf } from "../db/queries/renderJobs.js";
 import { enqueueRender } from "../render/queue.js";
 import { readResultFile } from "../render/results.js";
@@ -31,25 +32,39 @@ export const YTEXT_KEY = "default";
 const MAX_DOCUMENTS_PER_USER = 500;
 const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
 
+/** Création : titre/markdown optionnels ; projet attribué OBLIGATOIREMENT
+ *  (explicite via `projectId`, sinon le projet par défaut de l'utilisateur —
+ *  décision D16 ; créé à la demande s'il n'en a aucun). */
 const CreateBody = z.object({
   title: z.string().min(1).max(200).optional(),
   markdown: z.string().max(MAX_MARKDOWN_BYTES).optional().default(""),
+  projectId: z.string().uuid().optional(),
 });
 
-const PatchBody = z.object({ title: z.string().min(1).max(200) });
+/** PATCH : renommage ET/OU déplacement vers un autre projet (au moins un champ). */
+const PatchBody = z
+  .object({
+    title: z.string().min(1).max(200).optional(),
+    projectId: z.string().uuid().optional(),
+  })
+  .refine((body) => body.title !== undefined || body.projectId !== undefined, {
+    message: "Au moins un champ parmi title, projectId",
+  });
 
 const ListQuery = z.object({
   q: z.string().max(200).optional(),
+  projectId: z.string().uuid().optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-function documentJson(doc: { id: string; title: string; updated_at: Date; owner_id: string; latest_pdf_job_id: string | null; share_count?: number }) {
+function documentJson(doc: { id: string; title: string; updated_at: Date; owner_id: string; project_id: string | null; latest_pdf_job_id: string | null; share_count?: number }) {
   return {
     id: doc.id,
     title: doc.title,
     updatedAt: doc.updated_at.toISOString(),
     ownerId: doc.owner_id,
+    projectId: doc.project_id,
     latestPdfJobId: doc.latest_pdf_job_id,
     shareCount: doc.share_count ?? 0,
   };
@@ -74,6 +89,7 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
     const cursor = query.cursor ? decodeCursor(query.cursor) : null;
     const { items, nextCursor } = await listDocuments(pool, user.userId, {
       q: query.q,
+      projectId: query.projectId,
       cursor,
       limit: query.limit,
     });
@@ -98,12 +114,26 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
       throw conflict(`Limite de ${MAX_DOCUMENTS_PER_USER} documents atteinte`);
     }
 
+    // Projet obligatoire (D16) : explicite (propriété vérifiée) ou le projet
+    // par défaut de l'utilisateur (créé à la demande s'il n'en a aucun).
+    let projectId: string;
+    if (body.projectId) {
+      const project = await getProject(pool, body.projectId);
+      if (!project || project.owner_id !== user.userId) {
+        throw notFound("Projet introuvable");
+      }
+      projectId = project.id;
+    } else {
+      projectId = (await ensureDefaultProject(pool, user.userId)).id;
+    }
+
     const title = body.title ?? "Sans titre";
     const markdown = body.markdown ?? "";
     const yjsState = markdown.length > 0 ? seedYjsState(markdown) : null;
     const doc = await createDocument(pool, {
       ownerId: user.userId,
       title,
+      projectId,
       yjsState,
       contentMd: markdown.length > 0 ? markdown : null,
     });
@@ -122,7 +152,16 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
     const user = request.user!;
     await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id);
     const body = parse(PatchBody, request.body ?? {});
-    const doc = await updateDocumentTitle(pool, routeParams<{ id: string }>(request).id, body.title);
+    if (body.projectId) {
+      const project = await getProject(pool, body.projectId);
+      if (!project || project.owner_id !== user.userId) {
+        throw notFound("Projet introuvable");
+      }
+    }
+    const doc = await updateDocumentFields(pool, routeParams<{ id: string }>(request).id, {
+      title: body.title,
+      projectId: body.projectId,
+    });
     if (!doc) throw notFound("Document introuvable");
     return documentJson(doc);
   });
