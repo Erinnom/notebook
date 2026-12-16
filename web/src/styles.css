@@ -38,7 +38,7 @@ body {
 }
 
 #root {
-  min-height: 100vh;
+  height: 100dvh;
 }
 
 a {
@@ -57,10 +57,24 @@ h2 {
 
 /* ------------------------------------------------------------- mise en page */
 
+/* Coque verrouillée sur le viewport : le topbar garde sa hauteur, la zone de
+   contenu scrolle EN INTERNE — la page entière (header compris) ne scrolle
+   jamais (exigence utilisateur 2026-12-16). */
 .nb-app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Zone de contenu (second enfant de la coque) : remplit l'espace sous le
+   topbar et porte le scroll des pages qui scrollent (dashboard, formulaires). */
+.nb-app-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .nb-topbar {
@@ -95,13 +109,16 @@ h2 {
   padding-top: 10vh;
 }
 
-/* Page document : pleine largeur, verrouillée sur le viewport — les blocs
-   d'écriture et d'aperçu exploitent toute la fenêtre et chaque bloc scrolle
-   en interne ; la page, elle, ne scrolle pas (exigence utilisateur). */
+/* Page document : remplit EXACTEMENT la zone de contenu (le reste de la
+   coque sous le topbar) — les blocs d'écriture et d'aperçu exploitent toute
+   la place et chaque bloc scrolle en interne ; ni la page ni la coque ne
+   scrollent (exigence utilisateur). */
 .nb-page--doc {
   max-width: none;
   padding: 0.75rem;
-  height: 100dvh;
+  flex: 1;
+  min-height: 0;
+  height: auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -648,14 +665,13 @@ h2 {
 /* ------------------------------------------------------------- responsive */
 
 @media (max-width: 900px) {
-  .nb-page--doc {
-    height: auto;
-    overflow: visible;
-  }
-
+  /* Blocs empilés : la zone de contenu de la page document scrolle en
+     interne (sous le topbar et la barre de titre), chaque bloc garde son
+     scroll propre. La coque, elle, reste verrouillée. */
   .nb-doc-layout {
     grid-template-columns: minmax(0, 1fr);
-    height: auto;
+    grid-template-rows: minmax(340px, 1fr) minmax(340px, 1fr);
+    overflow-y: auto;
   }
 
   .nb-doc-layout .nb-pane {

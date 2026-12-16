@@ -40,12 +40,19 @@ export interface MarkdownEditorProps {
 }
 
 /**
- * Thème « Notion » : page blanche aérée, texte sans-serif, line-height
- * confortable. Les classes `nb-md-*` portent la coloration syntaxique
- * (voir editor/markdown.ts — `notionHighlightStyle` émet ces classes).
+ * Thème sobre (« éditeur simple sans mise en page », brief 2026-12-16) :
+ * typographie uniforme — une seule taille, police système sans-serif (la
+ * chaîne `--nb-font` de l'app ; les marqueurs markdown `#`/`**` restent
+ * lisibles grâce à l'atténuation de la ponctuation, le monospace serait plus
+ * « éditeur de code » mais alourdirait la lecture du prose). Les classes
+ * `nb-md-*` portent la coloration syntaxique MINIMALE (voir
+ * editor/markdown.ts — `simpleHighlightStyle` émet ces classes) : gras,
+ * italique, barré, code inline teinté, liens colorés, marqueurs de listes.
+ * AUCUNE mise en page : pas de tailles graduées de titres (un seul gabarit
+ * gras), pas de panneaux de code, pas de filets, pas d'espacements spéciaux.
  * L'ordre des specs suit celui du HighlightStyle : en cas de conflit, la
  * spec la plus BASSE l'emporte (`nb-md-fence` réinitialise le style de code
- * inline à l'intérieur des panneaux de code).
+ * inline à l'intérieur des blocs clôturés).
  */
 const editorTheme = EditorView.theme({
   '&': {
@@ -68,7 +75,7 @@ const editorTheme = EditorView.theme({
   '& ::selection': {
     backgroundColor: 'color-mix(in srgb, var(--nb-accent) 16%, transparent)',
   },
-  // Ligne active : pas de surlignage (Notion n'en a pas).
+  // Ligne active : pas de surlignage (éditeur sobre).
   '.cm-activeLine': {
     backgroundColor: 'transparent',
   },
@@ -85,56 +92,19 @@ const editorTheme = EditorView.theme({
     outline: 'none',
   },
 
-  /* Titres : hiérarchie Notion — H1 bien plus grand, gras, espacé. */
-  '.nb-md-h1': {
-    fontSize: '1.6em',
-    fontWeight: '700',
-    letterSpacing: '-0.01em',
-  },
-  '.nb-md-h2': {
-    fontSize: '1.32em',
-    fontWeight: '700',
-    letterSpacing: '-0.01em',
-  },
-  '.nb-md-h3': {
-    fontSize: '1.14em',
+  /* Coloration minimale — coloration, pas mise en page. */
+  '.nb-md-heading': {
     fontWeight: '700',
   },
-  '.nb-md-h4': {
-    fontSize: '1.05em',
-    fontWeight: '700',
-  },
-  '.nb-md-h5': {
-    fontSize: '1em',
-    fontWeight: '700',
-  },
-  '.nb-md-h6': {
-    fontSize: '0.92em',
-    fontWeight: '700',
-    color: 'var(--nb-text-muted)',
-  },
-  /* Espacement vertical au-dessus des titres (décorations de ligne). */
-  '.nb-md-hline-1': { marginTop: '1.1em' },
-  '.nb-md-hline-2': { marginTop: '0.9em' },
-  '.nb-md-hline-3': { marginTop: '0.75em' },
-  '.nb-md-hline-4': { marginTop: '0.6em' },
-  '.nb-md-hline-5': { marginTop: '0.5em' },
-  '.nb-md-hline-6': { marginTop: '0.5em' },
-
-  /* Emphase. */
   '.nb-md-strong': {
     fontWeight: '700',
-    color: 'var(--nb-text)',
   },
   '.nb-md-emphasis': {
     fontStyle: 'italic',
   },
   '.nb-md-strikethrough': {
     textDecoration: 'line-through',
-    color: 'var(--nb-text-muted)',
   },
-
-  /* Liens : accent souligné discret ; URL entre parenthèses atténuée. */
   '.nb-md-link': {
     color: 'var(--nb-accent)',
     textDecoration: 'underline',
@@ -144,7 +114,6 @@ const editorTheme = EditorView.theme({
   '.nb-md-url': {
     color: 'var(--nb-text-muted)',
   },
-
   /* Code : inline teinté (fond doux, texte rouge sombre, mono). */
   '.nb-md-code': {
     fontFamily: 'var(--nb-font-mono)',
@@ -154,47 +123,35 @@ const editorTheme = EditorView.theme({
     borderRadius: '4px',
     padding: '0.1em 0.3em',
   },
-  /* Bloc clôturé : le style inline est réinitialisé ; le panneau (fond
-     pleine largeur) vient de .nb-md-fence-line (décoration de ligne).
-     Le corps d'un bloc clôturé est un nœud CodeText (enfant de FencedCode)
-     tagué `monospace` : il hérite de .nb-md-code même si le parent porte
+  /* Bloc clôturé : mono neutre, style inline réinitialisé. Le corps d'un
+     bloc clôturé est un nœud CodeText (enfant de FencedCode) tagué
+     `monospace` : il hérite de .nb-md-code même si le parent porte
      special(monospace) — les tags ne s'héritent pas aux enfants. La
      réinitialisation se fait donc par descendance (spécificité 0-2-0,
      gagnante sur .nb-md-code quel que soit l'ordre du CSS). */
   '.nb-md-fence': {
+    fontFamily: 'var(--nb-font-mono)',
     backgroundColor: 'transparent',
     color: 'var(--nb-text)',
     borderRadius: '0',
     padding: '0',
-    fontSize: '0.9em',
   },
-  '.nb-md-fence-line': {
-    backgroundColor: 'var(--nb-bg)',
-  },
-  '.nb-md-fence-line .nb-md-code': {
+  '.nb-md-fence .nb-md-code': {
     backgroundColor: 'transparent',
     color: 'var(--nb-text)',
     borderRadius: '0',
     padding: '0',
-    fontSize: '0.9em',
   },
-
-  /* Citations : filet continu à gauche des lignes (décoration de ligne,
-     voir codeBlockPanel) + texte atténué. */
+  /* Citations : texte atténué (pas de filet). Listes : seuls les marqueurs
+     (- , 1.) sont accentués, pas le texte. */
   '.nb-md-quote': {
     color: 'var(--nb-text-muted)',
   },
-  '.nb-md-quote-line': {
-    borderLeft: '3px solid var(--nb-border-strong)',
-  },
-
-  /* Listes : seuls les marqueurs (- , 1.) sont accentués, pas le texte. */
   '.nb-md-list-marker': {
     color: 'var(--nb-accent)',
     fontWeight: '600',
   },
-
-  /* Ponctuation de markup et métadonnées : atténuées (Notion les masque). */
+  /* Ponctuation de markup et métadonnées : atténuées (lisibilité). */
   '.nb-md-mark': {
     color: 'var(--nb-text-muted)',
   },
@@ -203,11 +160,7 @@ const editorTheme = EditorView.theme({
     fontStyle: 'italic',
   },
   '.nb-md-hr': {
-    color: 'transparent',
-    borderBottom: '1px solid var(--nb-border)',
-  },
-  '.nb-md-hr-line': {
-    borderBottom: '1px solid var(--nb-border)',
+    color: 'var(--nb-text-muted)',
   },
 });
 

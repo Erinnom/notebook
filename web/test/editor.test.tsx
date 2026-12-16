@@ -111,23 +111,29 @@ describe('MarkdownEditor', () => {
     expect(getView().state.readOnly).toBe(true);
   });
 
-  it('applique la coloration Notion (titres, gras, code, panneau de bloc)', async () => {
+  it('applique une coloration syntaxique minimale (titres gras, emphase, code, liens — sans mise en page)', async () => {
     const { bundle, container } = setup();
     bundle.ytext.insert(
       0,
-      '# Titre\n\n**gras** *emi* `code` [lien](https://x.y)\n\n> cite\n\n- item\n\n```js\nconst a = 1;\n```\n',
+      '# Titre\n\n**gras** *emi* ~~baré~~ `code` [lien](https://x.y)\n\n> cite\n\n- item\n\n```js\nconst a = 1;\n```\n',
     );
     await waitFor(() => {
-      expect(container.querySelector('.nb-md-h1')).toBeTruthy();
+      // Coloration présente (couleurs/poids du texte uniquement)…
+      expect(container.querySelector('.nb-md-heading')).toBeTruthy();
       expect(container.querySelector('.nb-md-strong')).toBeTruthy();
       expect(container.querySelector('.nb-md-emphasis')).toBeTruthy();
+      expect(container.querySelector('.nb-md-strikethrough')).toBeTruthy();
       expect(container.querySelector('.nb-md-code')).toBeTruthy();
       expect(container.querySelector('.nb-md-link')).toBeTruthy();
       expect(container.querySelector('.nb-md-quote')).toBeTruthy();
       expect(container.querySelector('.nb-md-list-marker')).toBeTruthy();
-      // Panneau de code : décoration de LIGNE pleine largeur (le fond des
-      // spans inline de coloration ne couvrirait que la largeur du texte).
-      expect(container.querySelector('.nb-md-fence-line')).toBeTruthy();
+      // …et PAS de mise en page : plus de panneau de code pleine largeur,
+      // plus de filets citation/hr, plus d'espacements de titres (le
+      // ViewPlugin `codeBlockPanel` a été supprimé).
+      expect(container.querySelector('.nb-md-fence-line')).toBeNull();
+      expect(container.querySelector('.nb-md-quote-line')).toBeNull();
+      expect(container.querySelector('.nb-md-hr-line')).toBeNull();
+      expect(container.querySelector('.nb-md-hline-1')).toBeNull();
     });
   });
 });

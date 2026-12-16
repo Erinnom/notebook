@@ -35,7 +35,12 @@ export function AppShell() {
           </>
         ) : null}
       </header>
-      <Outlet />
+      {/* Zone de contenu : second enfant flex de la coque — remplit l'espace
+          sous le topbar et porte le scroll interne des pages (la coque, elle,
+          ne scrolle pas). */}
+      <div className="nb-app-content">
+        <Outlet />
+      </div>
     </div>
   );
 }

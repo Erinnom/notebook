@@ -263,68 +263,73 @@ export function GuestPage() {
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
       </div>
-      <main className="nb-page" style={{ maxWidth: '1280px' }}>
-        <ToastStack toasts={toasts} onDismiss={dismiss} />
-        <div className="nb-doc-layout">
-          <section className="nb-pane" aria-label="Éditeur Markdown">
-            <div className="nb-pane-header">
-              <strong>Markdown</strong>
-            </div>
-            <div className="nb-pane-body">
-              {bundle ? (
-                <MarkdownEditor
-                  ytext={bundle.ytext}
-                  awareness={bundle.awareness}
-                  readOnly={readOnly}
-                  onReady={handleEditorReady}
-                />
-              ) : (
-                <Spinner label="Initialisation" />
-              )}
-            </div>
-          </section>
-
-          <section className="nb-pane" aria-label="Aperçu">
-            <div className="nb-pane-header">
-              <div className="nb-tabs" role="group" aria-label="Type d'aperçu">
-                <button
-                  type="button"
-                  className="nb-tab"
-                  aria-pressed={previewTab === 'quick'}
-                  onClick={() => setPreviewTab('quick')}
-                >
-                  Aperçu rapide
-                </button>
-                <button
-                  type="button"
-                  className="nb-tab"
-                  aria-pressed={previewTab === 'faithful'}
-                  onClick={() => setPreviewTab('faithful')}
-                >
-                  Aperçu fidèle
-                </button>
+      <div className="nb-app-content">
+        {/* Page document : même coque que DocPage — la zone remplit l'espace
+            sous le bandeau et les blocs scrollent en interne (la page, elle,
+            ne scrolle pas). */}
+        <main className="nb-page nb-page--doc">
+          <ToastStack toasts={toasts} onDismiss={dismiss} />
+          <div className="nb-doc-layout">
+            <section className="nb-pane" aria-label="Éditeur Markdown">
+              <div className="nb-pane-header">
+                <strong>Markdown</strong>
               </div>
-            </div>
-            {previewTab === 'quick' ? (
-              <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />
-            ) : (
-              <FaithfulPreview pdfUrl={render.pdfUrl} phase={render.pdfPhase} error={render.pdfError} />
-            )}
-          </section>
-        </div>
+              <div className="nb-pane-body">
+                {bundle ? (
+                  <MarkdownEditor
+                    ytext={bundle.ytext}
+                    awareness={bundle.awareness}
+                    readOnly={readOnly}
+                    onReady={handleEditorReady}
+                  />
+                ) : (
+                  <Spinner label="Initialisation" />
+                )}
+              </div>
+            </section>
 
-        {yamlOpen && bundle ? (
-          <YamlHeaderPanel yaml={yaml} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
-        ) : null}
-        {imageOpen && resolution ? (
-          <ImageDialog
-            documentId={resolution.documentId}
-            shareToken={token}
-            onClose={() => setImageOpen(false)}
-            onInsert={insertImage}
-          />
-        ) : null}
-      </main>
+            <section className="nb-pane" aria-label="Aperçu">
+              <div className="nb-pane-header">
+                <div className="nb-tabs" role="group" aria-label="Type d'aperçu">
+                  <button
+                    type="button"
+                    className="nb-tab"
+                    aria-pressed={previewTab === 'quick'}
+                    onClick={() => setPreviewTab('quick')}
+                  >
+                    Aperçu rapide
+                  </button>
+                  <button
+                    type="button"
+                    className="nb-tab"
+                    aria-pressed={previewTab === 'faithful'}
+                    onClick={() => setPreviewTab('faithful')}
+                  >
+                    Aperçu fidèle
+                  </button>
+                </div>
+              </div>
+              {previewTab === 'quick' ? (
+                <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />
+              ) : (
+                <FaithfulPreview pdfUrl={render.pdfUrl} phase={render.pdfPhase} error={render.pdfError} />
+              )}
+            </section>
+          </div>
+
+          {yamlOpen && bundle ? (
+            <YamlHeaderPanel yaml={yaml} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+          ) : null}
+          {imageOpen && resolution ? (
+            <ImageDialog
+              documentId={resolution.documentId}
+              shareToken={token}
+              onClose={() => setImageOpen(false)}
+              onInsert={insertImage}
+            />
+          ) : null}
+        </main>
+      </div>
     </div>
   );
 }
