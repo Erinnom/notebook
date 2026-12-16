@@ -30,6 +30,12 @@ const EnvSchema = z.object({
   ARGON2_MEMORY_COST: z.coerce.number().int().min(1024).default(65_536),
   ARGON2_TIME_COST: z.coerce.number().int().min(1).default(3),
   ARGON2_PARALLELISM: z.coerce.number().int().min(1).default(4),
+  /** Images distantes au rendu : autoriser `http:` en plus de `https:`
+   *  (défaut : https uniquement). Trappe de test (serveur node:http local). */
+  REMOTE_IMAGE_ALLOW_HTTP: z.stringbool().default(false),
+  /** Images distantes au rendu : autoriser les adresses privé/boucle/liens-
+   *  local (contrôle SSRF, render/remote-images.ts). Trappe de test. */
+  REMOTE_IMAGE_ALLOW_PRIVATE: z.stringbool().default(false),
   RENDER_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
   RENDER_MAX_INPUT_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024),
   RENDER_MAX_OUTPUT_BYTES: z.coerce.number().int().positive().default(64 * 1024 * 1024),

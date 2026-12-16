@@ -29,6 +29,9 @@ export async function countAssets(pool: Pool, documentId: string): Promise<numbe
 export async function createAsset(
   pool: Pool,
   input: {
+    /** id explicite (assets distants : id déterministe, render/remote-images.ts) ;
+     *  absent → gen_random_uuid() (upload). */
+    id?: string;
     documentId: string;
     filename: string;
     mime: string;
@@ -38,12 +41,27 @@ export async function createAsset(
   },
 ): Promise<AssetRow> {
   const { rows } = await pool.query<AssetRow>(
-    `INSERT INTO assets (document_id, filename, mime, byte_size, sha256, storage_path)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO assets (id, document_id, filename, mime, byte_size, sha256, storage_path)
+     VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
      RETURNING id, document_id, filename, mime, byte_size, sha256, storage_path, created_at`,
-    [input.documentId, input.filename, input.mime, input.byteSize, input.sha256, input.storagePath],
+    [input.id ?? null, input.documentId, input.filename, input.mime, input.byteSize, input.sha256, input.storagePath],
   );
   return rows[0]!;
+}
+
+/** Asset par id ET document (cache des images distantes : même URL → même id
+ *  déterministe ; le scope document empêche la fuite inter-documents). */
+export async function findAssetByIdAndDocument(
+  pool: Pool,
+  id: string,
+  documentId: string,
+): Promise<AssetRow | null> {
+  const { rows } = await pool.query<AssetRow>(
+    `SELECT id, document_id, filename, mime, byte_size, sha256, storage_path, created_at
+       FROM assets WHERE id = $1 AND document_id = $2`,
+    [id, documentId],
+  );
+  return rows[0] ?? null;
 }
 
 export async function findAssetById(pool: Pool, id: string): Promise<AssetRow | null> {

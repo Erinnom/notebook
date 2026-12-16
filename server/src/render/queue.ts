@@ -5,6 +5,8 @@
  * - Anti-double-rendu : tâche `queued|running` identique → réutilisation.
  * - Priorités : 1 = HTML (haute), 2 = PDF fidèle (BullMQ : priorités basses d'abord).
  * - `attempts: 1` (un contenu hostile ne doit pas être rejoué en boucle).
+ * - Images distantes : résolues par le server avant l'enqueue (le worker n'a
+ *   pas de réseau) — render/remote-images.ts, décision D15.
  * - Persistance des statuts via les événements `active/completed/failed`
  *   (le worker n'écrit jamais en base — render-job.md §1).
  */
@@ -18,6 +20,7 @@ import { sha256, sha256Hex, uuid } from "../lib/ids.js";
 import { truncateError } from "../lib/sanitize.js";
 import { listAssetManifest } from "../db/queries/assets.js";
 import { setLatestPdfJob } from "../db/queries/documents.js";
+import { resolveRemoteImages } from "./remote-images.js";
 import {
   findActiveDuplicate,
   findRenderJobById,
@@ -70,6 +73,11 @@ export function createRenderQueue(redisUrl: string): {
 /**
  * Enfile une tâche de rendu (ou réutilise la tâche identique en file).
  * Retourne `{ jobId, status, reused }` — contrat `RenderAccepted`.
+ *
+ * Les images distantes du markdown sont résolues par le SERVER avant
+ * l'insertion du job (téléchargement borné + SSRF, render/remote-images.ts)
+ * : le markdown DU JOB est réécrit en `asset:<id>` (le markdown fourni par
+ * le client, et donc `sourceHash`, reste inchangé).
  */
 export async function enqueueRender(deps: AppDeps, input: EnqueueInput): Promise<EnqueueResult> {
   const { pool, queue, config } = deps;
@@ -84,6 +92,10 @@ export async function enqueueRender(deps: AppDeps, input: EnqueueInput): Promise
       reused: true,
     };
   }
+
+  // Images distantes → assets + réécriture du markdown du job. Ne fait
+  // jamais échouer l'enqueue (markdown inchangé en cas d'imprévu).
+  const jobMarkdown = await resolveRemoteImages(deps, input.documentId, input.markdown);
 
   const jobId = uuid();
   await insertRenderJob(pool, {
@@ -100,7 +112,7 @@ export async function enqueueRender(deps: AppDeps, input: EnqueueInput): Promise
     documentId: input.documentId,
     format: input.format,
     priority: input.format === "html" ? 1 : 2,
-    markdown: input.markdown,
+    markdown: jobMarkdown,
     sourceHash: sha256Hex(input.markdown),
     assets,
     requestedBy: input.requestedBy,

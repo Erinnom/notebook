@@ -52,6 +52,11 @@ export async function startTestEnv(): Promise<TestEnv> {
     CSRF_SECRET: "test-csrf-secret-0123456789abcdef",
     RATE_LIMIT_MAX: "1000000",
     RATE_LIMIT_WINDOW_SEC: "60",
+    // Images distantes : le serveur node:http des tests est joint sur une
+    // adresse privée (127.0.0.1) en http — trappes dédiées aux tests
+    // (render/remote-images.ts, D15).
+    REMOTE_IMAGE_ALLOW_HTTP: "true",
+    REMOTE_IMAGE_ALLOW_PRIVATE: "true",
     UPLOADS_DIR: path.join(tmpRoot, "uploads"),
     RESULTS_DIR: path.join(tmpRoot, "results"),
     PUBLIC_URL: "http://localhost:3000",
