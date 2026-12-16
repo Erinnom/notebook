@@ -15,7 +15,9 @@ import * as Y from 'yjs';
 
 import {
   applyYaml,
+  clearYaml,
   composeMarkdown,
+  DEFAULT_YAML_FIELDS,
   emptyFields,
   migrateFrontmatter,
   parseFields,
@@ -23,6 +25,7 @@ import {
   parseFrontmatter,
   quoteYaml,
   readYaml,
+  seedDefaultYaml,
   serializeFrontmatter,
   serializeYaml,
   THEME_SLUGS,
@@ -306,6 +309,103 @@ describe('frontmatter — composeMarkdown (markdown envoyé au rendu)', () => {
     // Le bloc composé est bien le PREMIER bloc du document.
     expect(parseFrontmatter(composed).hasBlock).toBe(true);
     expect(composed.indexOf('\n---\n')).toBeGreaterThan(0);
+  });
+});
+
+describe('frontmatter — valeurs par défaut du template PDF', () => {
+  /** Sérialise les valeurs par défaut (ce que sème `seedDefaultYaml`). */
+  function defaultYaml(): string {
+    const yaml = serializeYaml(DEFAULT_YAML_FIELDS, null);
+    expect(yaml).not.toBeNull();
+    return yaml!;
+  }
+
+  it('DEFAULT_YAML_FIELDS miroite les valeurs EFFECTIVES de template.latex', () => {
+    // L164 : `\date{$if(date)$$date$$else$\today$endif$}` → `\today`.
+    expect(DEFAULT_YAML_FIELDS.date).toBe('\\today');
+    // L182-190 : `$if(toc)$ \tableofcontents` → sommaire activé.
+    expect(DEFAULT_YAML_FIELDS.toc).toBe(true);
+    // L184-186 : `$if(toc-depth)$ \setcounter{tocdepth}{…}` → 3.
+    expect(DEFAULT_YAML_FIELDS.tocDepth).toBe('3');
+    // L108-110 : `$if(toc-title)$ \renewcommand*\contentsname{…}`.
+    expect(DEFAULT_YAML_FIELDS.tocTitle).toBe('Sommaire');
+    // L103-107 : `$if(numbersections)$ \setcounter{secnumdepth}{…}`.
+    expect(DEFAULT_YAML_FIELDS.numberSections).toBe(true);
+    // L104 : `…$$secnumdepth$$else$3$endif$}` → profondeur 3.
+    expect(DEFAULT_YAML_FIELDS.secnumDepth).toBe('3');
+    // L142-157 : `$if(lang)$ babel` → français.
+    expect(DEFAULT_YAML_FIELDS.lang).toBe('fr');
+    // Titre/sous-titre/auteurs/institution/version/confidentialité/copyright
+    // vides : le template les affiche vides.
+    expect(DEFAULT_YAML_FIELDS.title).toBe('');
+    expect(DEFAULT_YAML_FIELDS.subtitle).toBe('');
+    expect(DEFAULT_YAML_FIELDS.authors).toEqual([]);
+    expect(DEFAULT_YAML_FIELDS.institution).toBe('');
+    expect(DEFAULT_YAML_FIELDS.version).toBe('');
+    expect(DEFAULT_YAML_FIELDS.confidentiality).toBe('');
+    expect(DEFAULT_YAML_FIELDS.copyright).toBe('');
+  });
+
+  it('le YAML sérialisé porte les clés par défaut (round-trip champs)', () => {
+    const yaml = defaultYaml();
+    expect(yaml).toContain('toc: true');
+    expect(yaml).toContain('toc-depth: 3');
+    expect(yaml).toContain('toc-title: Sommaire');
+    expect(yaml).toContain('numbersections: true');
+    expect(yaml).toContain('secnumdepth: 3');
+    expect(yaml).toContain('lang: fr');
+    // `\today` quoté (double-quotement YAML → `\today` reconstitué).
+    expect(yaml).toContain('"\\\\today"');
+    expect(parseFieldsFromYaml(yaml)).toEqual(DEFAULT_YAML_FIELDS);
+  });
+
+  it('seedDefaultYaml : document NEUF (corps + meta vides) → semé', () => {
+    const { ytext, meta } = newDoc();
+    expect(seedDefaultYaml(ytext, meta)).toBe(true);
+    expect(parseFieldsFromYaml(readYaml(meta))).toEqual(DEFAULT_YAML_FIELDS);
+    // Le markdown envoyé au rendu porte les valeurs par défaut dès la
+    // création (le PDF porte directement les réglages du template).
+    expect(composeMarkdown(readYaml(meta), '# Corps')).toContain('toc: true');
+    expect(composeMarkdown(readYaml(meta), '# Corps')).toContain('lang: fr');
+  });
+
+  it('seedDefaultYaml : document existant JAMAIS écrasé (corps non vide)', () => {
+    const { ytext, meta } = newDoc();
+    ytext.insert(0, '# Existant\n');
+    expect(seedDefaultYaml(ytext, meta)).toBe(false);
+    expect(readYaml(meta)).toBeNull();
+  });
+
+  it('seedDefaultYaml : meta déjà remplie → conservée (pas de doublon)', () => {
+    const { ytext, meta } = newDoc();
+    applyYaml(meta, 'title: Déjà en place');
+    expect(seedDefaultYaml(ytext, meta)).toBe(false);
+    expect(readYaml(meta)).toBe('title: Déjà en place');
+  });
+
+  it('seedDefaultYaml : TOMBSTONE (tout vidé par l\'utilisateur) → pas de re-semence', () => {
+    const { ytext, meta } = newDoc();
+    // L'utilisateur a vidé tous les champs : saveYaml pose la tombstone.
+    clearYaml(meta);
+    expect(meta.has('yaml')).toBe(true);
+    expect(readYaml(meta)).toBeNull(); // lue comme « aucun paramètre »…
+    expect(seedDefaultYaml(ytext, meta)).toBe(false); // …mais pas re-semée.
+    // La tombstone ne compose aucun bloc au rendu.
+    expect(composeMarkdown(readYaml(meta), '# Corps')).toBe('# Corps');
+  });
+
+  it('clearYaml : atomique, distinguable de applyYaml(null)', () => {
+    const { meta } = newDoc();
+    applyYaml(meta, 'title: X');
+    clearYaml(meta);
+    expect(readYaml(meta)).toBeNull();
+    // applyYaml(null) retire la clé (sémantique inchangée)…
+    applyYaml(meta, null);
+    expect(meta.has('yaml')).toBe(false);
+    // …tandis que la tombstone la laisse présente mais vide.
+    clearYaml(meta);
+    expect(meta.has('yaml')).toBe(true);
+    expect(meta.get('yaml')).toBe('');
   });
 });
 

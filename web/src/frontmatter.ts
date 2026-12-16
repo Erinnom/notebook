@@ -101,6 +101,51 @@ export function emptyFields(): FrontmatterFields {
   };
 }
 
+/**
+ * Valeurs par défaut des en-têtes YAML — miroir des valeurs EFFECTIVES du
+ * template `worker/style/themes/default/template.latex` (vendoré, commit
+ * df035dec). Chaque valeur est commentée de sa source dans le template :
+ *
+ * - `date: '\today'` ← template L164 : `\date{$if(date)$$date$$else$\today$endif$}`
+ *   — sans `date`, le template utilise `\today` (metadata.lua le reconstitue
+ *   en commande LaTeX ; le PDF porte la date du jour).
+ * - `numbersections: true` ← L103-107 : `$if(numbersections)$
+ *   \setcounter{secnumdepth}{…}` — la numérotation des sections est le
+ *   comportement attendu du template (le `$else$` retire la numérotation).
+ * - `secnumdepth: '3'` ← L104 : `\setcounter{secnumdepth}{$if(secnumdepth)$$secnumdepth$$else$3$endif$}`
+ *   — profondeur 3 par défaut quand `secnumdepth` est absent.
+ * - `toc: true` ← L182-190 : `$if(toc)$ … \tableofcontents` — sommaire.
+ * - `toc-depth: '3'` ← L184-186 : `$if(toc-depth)$ \setcounter{tocdepth}{$toc-depth$}`
+ *   — profondeur alignée sur `secnumdepth` (3).
+ * - `toc-title: 'Sommaire'` ← L108-110 : `$if(toc-title)$
+ *   \renewcommand*\contentsname{$toc-title$}` — le nom français du sommaire.
+ * - `lang: 'fr'` ← L142-157 : `$if(lang)$ babel french` — babel/pandoc
+ *   dérivent le reste (babel-lang, shorthands…).
+ *
+ * Titre, sous-titre, auteur(s), institution, version, confidentialité,
+ * copyright, abstract, accent, logo, thème, changelog : RESTENT VIDES — le
+ * template les affiche vides (`\title{$title$}`, `\author{$for(author)…}`) ;
+ * l'accent retombe sur la palette du thème et le thème sur `default`
+ * (clé `theme:` hors allowlist → repli côté worker).
+ */
+export const DEFAULT_YAML_FIELDS: FrontmatterFields = {
+  ...emptyFields(),
+  // L164 : `\date{$if(date)$$date$$else$\today$endif$}`.
+  date: '\\today',
+  // L182-190 : `$if(toc)$ \tableofcontents`.
+  toc: true,
+  // L184-186 : `$if(toc-depth)$ \setcounter{tocdepth}{$toc-depth$}`.
+  tocDepth: '3',
+  // L108-110 : `$if(toc-title)$ \renewcommand*\contentsname{$toc-title$}`.
+  tocTitle: 'Sommaire',
+  // L103-107 : `$if(numbersections)$ \setcounter{secnumdepth}{…}`.
+  numberSections: true,
+  // L104 : `…$$secnumdepth$$else$3$endif$}`.
+  secnumDepth: '3',
+  // L142-157 : `$if(lang)$ babel` (fr → babel-french).
+  lang: 'fr',
+};
+
 /* ------------------------------------------------------------------ */
 /* Parse du bloc                                                       */
 
@@ -587,6 +632,42 @@ export function applyYaml(ymap: Y.Map<unknown>, yaml: string | null): void {
   // Transaction atomique ; Y.Map détachée (tests) : opération directe.
   if (ymap.doc) ymap.doc.transact(apply);
   else apply();
+}
+
+/**
+ * Efface tous les paramètres en posant une TOMBSTONE : la clé `yaml` existe
+ * avec une valeur vide (`readYaml` la lit toujours comme `null`, le rendu ne
+ * compose aucun bloc). Distingue « l'utilisateur a vidé tous les champs » de
+ * « jamais de paramètres » : `seedDefaultYaml` ne reseme PAS sur une
+ * tombstone (cf. brief 2026-12-16 « ne pas re-semcer au reopen »).
+ */
+export function clearYaml(ymap: Y.Map<unknown>): void {
+  const apply = (): void => {
+    ymap.set(YAML_META_KEY, '');
+  };
+  if (ymap.doc) ymap.doc.transact(apply);
+  else apply();
+}
+
+/**
+ * Préremplit la Y.Map `meta` d'un document NEUF avec `DEFAULT_YAML_FIELDS`
+ * (valeurs par défaut effectives du template PDF). Ne s'applique QUE si le
+ * corps est vide ET qu'aucune clé `yaml` n'existe :
+ * - corps non vide OU meta remplie → document existant : JAMAIS écrasé ;
+ * - clé `yaml` présente mais vide (tombstone de `clearYaml` : l'utilisateur
+ *   a vidé tous les champs du panneau) → pas de re-semence à la réouverture.
+ * Écriture atomique (`applyYaml`). Retourne `true` si un préremplissage a
+ * eu lieu. Appelé à l'ouverture d'un document, APRÈS l'application de
+ * l'état serveur (événement `synced` du provider Hocuspocus) : un document
+ * existant a déjà reçu corps/meta non vides et n'est pas semencé.
+ */
+export function seedDefaultYaml(ytext: Y.Text, ymap: Y.Map<unknown>): boolean {
+  if (ytext.toString().trim() !== '') return false;
+  if (ymap.has(YAML_META_KEY)) return false;
+  const yaml = serializeYaml(DEFAULT_YAML_FIELDS, null);
+  if (yaml === null) return false;
+  applyYaml(ymap, yaml);
+  return true;
 }
 
 /**

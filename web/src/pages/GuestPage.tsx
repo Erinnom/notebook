@@ -25,7 +25,7 @@ import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '..
 import { resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -102,10 +102,19 @@ export function GuestPage() {
 
     provider.on('status', onStatus);
     provider.on('authenticationFailed', onAuthFailed);
+    // Document vide (corps ET meta vides, ex. document fraîchement créé que
+    // l'invité ouvre le premier) : préremplissage des en-têtes YAML avec les
+    // valeurs par défaut du template PDF. Un document existant n'est jamais
+    // écrasé ; une tombstone `clearYaml` empêche le re-semencage.
+    const onSynced = (): void => {
+      seedDefaultYaml(bundle.ytext, bundle.meta);
+    };
+    provider.on('synced', onSynced);
 
     return () => {
       provider.off('status', onStatus);
       provider.off('authenticationFailed', onAuthFailed);
+      provider.off('synced', onSynced);
       provider.destroy();
     };
   }, [bundle, resolution, joined, pseudo, token, push]);
@@ -185,7 +194,11 @@ export function GuestPage() {
       // Sérialisation depuis le YAML interne courant (clés inconnues
       // conservées), puis écriture atomique dans la Y.Map : le texte de
       // l'éditeur n'est jamais touché. Le rendu recompose le bloc.
-      applyYaml(bundle.meta, serializeYaml(fields, readYaml(bundle.meta)));
+      // Tous les champs vidés → TOMBSTONE (`clearYaml`) : le préremplissage
+      // par défaut ne reseme pas à la réouverture.
+      const serialized = serializeYaml(fields, readYaml(bundle.meta));
+      if (serialized === null) clearYaml(bundle.meta);
+      else applyYaml(bundle.meta, serialized);
       setYamlOpen(false);
       push('En-tête YAML enregistré.');
     },

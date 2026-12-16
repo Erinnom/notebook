@@ -30,7 +30,7 @@ import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '..
 import { exportPdfPath, resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -144,11 +144,22 @@ export function DocPage() {
     provider.on('status', onStatus);
     provider.on('authenticationFailed', onAuthFailed);
     provider.on('close', onClose);
+    // Document NEUF (corps vide ET aucune clé meta) : préremplissage des
+    // en-têtes YAML avec les valeurs par défaut effectives du template PDF
+    // (`DEFAULT_YAML_FIELDS`). Déclenché après l'application de l'état
+    // serveur (SyncStep2) : un document existant (corps ou meta non vides)
+    // n'est JAMAIS écrasé ; une tombstone de `clearYaml` (tous les champs
+    // vidés par l'utilisateur) empêche le re-semencage.
+    const onSynced = (): void => {
+      seedDefaultYaml(bundle.ytext, bundle.meta);
+    };
+    provider.on('synced', onSynced);
 
     return () => {
       provider.off('status', onStatus);
       provider.off('authenticationFailed', onAuthFailed);
       provider.off('close', onClose);
+      provider.off('synced', onSynced);
       provider.destroy();
     };
   }, [bundle, id, user, navigate]);
@@ -267,7 +278,12 @@ export function DocPage() {
       // Sérialisation depuis le YAML interne courant (clés inconnues
       // conservées), puis écriture atomique dans la Y.Map : le texte de
       // l'éditeur n'est jamais touché. Le rendu recompose le bloc.
-      applyYaml(bundle.meta, serializeYaml(fields, readYaml(bundle.meta)));
+      // Tous les champs vidés → TOMBSTONE (`clearYaml`) : « tout vidé » se
+      // distingue de « jamais de paramètres », le préremplissage par défaut
+      // ne reseme pas à la réouverture.
+      const serialized = serializeYaml(fields, readYaml(bundle.meta));
+      if (serialized === null) clearYaml(bundle.meta);
+      else applyYaml(bundle.meta, serialized);
       setYamlOpen(false);
       push('En-tête YAML enregistré.');
     },
