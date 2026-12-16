@@ -23,10 +23,12 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
+import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
 export function GuestPage() {
@@ -44,6 +46,7 @@ export function GuestPage() {
   const [markdown, setMarkdown] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
+  const [yamlOpen, setYamlOpen] = useState(false);
 
   // ---- résolution du lien (public) ----------------------------------------
   useEffect(() => {
@@ -141,6 +144,18 @@ export function GuestPage() {
     setJoined(true);
   };
 
+  // ---- en-tête YAML (invité en écriture) ------------------------------------
+  const saveYaml = useCallback(
+    (fields: FrontmatterFields): void => {
+      if (!bundle) return;
+      const block = serializeFrontmatter(fields, bundle.ytext.toString());
+      applyFrontmatter(bundle.ytext, block);
+      setYamlOpen(false);
+      push('En-tête YAML enregistré.');
+    },
+    [bundle, push],
+  );
+
   // ---- écrans d'état -----------------------------------------------------------
   if (resolveError) {
     return (
@@ -198,6 +213,11 @@ export function GuestPage() {
           {readOnly ? 'Lecture seule' : 'Lecture + écriture'} · invité : {pseudo || 'Invité'}
         </span>
         <span className="nb-spacer" style={{ flex: 1 }} />
+        {!readOnly ? (
+          <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+            En-tête YAML
+          </Button>
+        ) : null}
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
@@ -246,6 +266,10 @@ export function GuestPage() {
             )}
           </section>
         </div>
+
+        {yamlOpen && bundle ? (
+          <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+        ) : null}
       </main>
     </div>
   );

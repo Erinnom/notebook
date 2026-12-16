@@ -13,7 +13,7 @@
  * 404 sur GET pour un non-propriétaire ; le vrai garde-fou est côté WS.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import type { Awareness } from 'y-protocols/awareness';
 
@@ -25,10 +25,12 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { exportPdfPath, resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
+import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
 /** Messages des codes de fermeture custom (contrat WS §3/§5). */
@@ -56,6 +58,7 @@ export function DocPage() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
   const [exporting, setExporting] = useState(false);
+  const [yamlOpen, setYamlOpen] = useState(false);
 
   // ---- métadonnées --------------------------------------------------------
   useEffect(() => {
@@ -217,6 +220,20 @@ export function DocPage() {
     }
   }, [id, doc, push]);
 
+  // ---- en-tête YAML (frontmatter) -------------------------------------------
+  const saveYaml = useCallback(
+    (fields: FrontmatterFields): void => {
+      if (!bundle) return;
+      // Sérialisation depuis l'état courant du Y.Text (clés inconnues
+      // conservées), puis écriture atomique en tête du document.
+      const block = serializeFrontmatter(fields, bundle.ytext.toString());
+      applyFrontmatter(bundle.ytext, block);
+      setYamlOpen(false);
+      push('En-tête YAML enregistré.');
+    },
+    [bundle, push],
+  );
+
   // ---- rendu ------------------------------------------------------------------
   if (loadError) {
     return (
@@ -265,6 +282,11 @@ export function DocPage() {
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
+        {!readOnly ? (
+          <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+            En-tête YAML
+          </Button>
+        ) : null}
         <Link className="nb-btn" to={`/share/${doc.id}`}>
           Partager
         </Link>
@@ -324,6 +346,10 @@ export function DocPage() {
           )}
         </section>
       </div>
+
+      {yamlOpen && bundle ? (
+        <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+      ) : null}
     </main>
   );
 }
