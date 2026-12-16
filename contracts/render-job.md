@@ -121,12 +121,13 @@ pandoc --sandbox \
   --lua-filter=<filters>/assets.lua \
   --lua-filter=<filters>/metadata.lua \
   --lua-filter=<filters>/codealias.lua \
+  --lua-filter=<themes>/<slug>/filters/*.lua \    # filtres du thème (0..n, triés)
   --lua-filter=<filters>/safety.lua \
-  --template=<style>/template.latex \    # squelette PDF (Erinnom/pdf-template)
-  --highlight-style=tango \              # jeu de couleurs du template
+  --template=<themes>/<slug>/template.latex \    # squelette PDF du thème
+  --highlight-style=tango \              # jeu de couleurs documenté par le template
   --pdf-engine=xelatex \
   --pdf-engine-opt=-no-shell-escape \
-  --resource-path=<jobDir>:<styleDir> \
+  --resource-path=<jobDir>:<themeDir>:<styleDir> \
   -o <output>
 ```
 
@@ -137,7 +138,12 @@ pandoc --sandbox \
   (extensions `tex_math_*`, préservées).
 - `--pdf-engine-opt=-no-shell-escape` : interdit `\write18` (commands shell depuis LaTeX).
 - `--resource-path` : pandoc ne résout les `\includegraphics`/`\usepackage` que dans le
-  répertoire de tâche et le dossier de style.
+  répertoire de tâche, le dossier du thème et le dossier de style (références partagées).
+- Registre de thèmes : la clé frontmatter `theme:` (regex simple, §6) sélectionne le
+  dossier `<styleDir>/themes/<slug>/` ; l'allowlist **est** la liste des dossiers sous
+  `themes/` ; clé absente ou inconnue → thème `default`. Le dossier du thème porte
+  `template.latex` + `template-style.sty` (noms conservés) et peut porter des
+  `filters/*.lua` supplémentaires.
 
 ### XeLaTeX (via texmf.cnf du worker + options)
 
@@ -145,7 +151,8 @@ pandoc --sandbox \
   n'écrit que dans l'arborescence du programme (répertoire de tâche). Couvre la
   lecture de fichiers via `\input`/`\openin` même si le filtre Lua était contourné.
 - `-no-shell-escape` (déjà via pandoc) + `HOME` et `TMPDIR` pointés vers `TMP_DIR/<jobId>`.
-- `TEXINPUTS` inclut `<styleDir>` et le répertoire de tâche (trouver `template-style.sty`).
+- `TEXINPUTS` inclut `<themeDir>` (dossier du thème sélectionné : `template-style.sty`)
+  et le répertoire de tâche.
 - Interaction nulle : `-interaction-mode=nonstopmode` (jamais d'attente clavier).
 
 ### Isolation conteneur (rappel INFRA, voir architecture §6)
@@ -168,10 +175,21 @@ Tous les filtres sont embarqués dans l'image worker (les utilisateurs n'en envo
 | `metadata.lua` | Normalise le frontmatter YAML consommé par le template PDF. `accent` : convention `RRGGBB` **ou** `#RRGGBB`, réécrit en `RRGGBB` (pandoc échappe `#` en `\#`, ce qui casserait `\definecolor`) ; hex invalide → clé supprimée. `logo`/`logo-header` : si la valeur est l'**id ou le relPath d'un asset du manifeste**, l'asset est copié dans le répertoire de tâche (`assets/<fichier>`, résolu via `--resource-path`) ; sinon la valeur est laissée telle quelle. Booléens connus (`toc`, `numbersections`, `listings`, `multirow`, `strikeout`, `svg`, `titlepage`, `logo-header`) : booléen YAML ou chaîne « true »/« false » (toutes casses) → booléen (sans normalisation, la chaîne « false » serait *vraie* pour `$if(clé)$`) ; valeur invalide → clé supprimée. `date`/`\today` : le marqueur `\today` — clé `date` du frontmatter ou `\today` littéral dans le corps (simple `Str`, `raw_tex` désactivé) — devient la commande LaTeX brute `RawInline("latex", "\today")` en sortie LaTeX (résolution XeLaTeX à la compilation ; une chaîne metadata serait échappée en `\textbackslash today`, littéral dans le PDF) ; en sortie HTML (latex brut ignoré), la date du jour formatée `JJ/MM/AAAA`. `\todayfoo` (collé à une lettre, autre nom de commande) traverse intact. Sans `date` ni `\today`, le template utilise son propre `\today`. Toute autre clé traverse intacte. |
 | `codealias.lua` | Normalise les aliases courts de langages (`js`, `py`, `rb`, `sh`, `ts`, `yml`, `jsx`) en noms canoniques : pandoc 3.14 paie ~400 ms constants par processus à la résolution de ces aliases (mesure Phase 1) ; la neutralisation conserve la coloration syntaxique. |
 
-Ordre d'application : `table`, `admonition`, `callouts`, `assets`, `metadata`, `codealias`, puis `safety` en dernier (il
-nettoie ce qui subsiste). Le contrat impose uniquement que `safety` tourne **après** les
-autres, et que `admonition` précède `callouts` (la syntaxe du contrat est traitée en
-priorité ; les deux filtrent émettent les mêmes environnements).
+**Filtres de thème** (registre `worker/style/themes/<slug>/` ) : chaque thème peut
+porter des `filters/*.lua` supplémentaires (0, 1 ou plusieurs, triés par nom). Ils sont
+appliqués **après** les filtres globaux ci-dessus et **avant** `safety.lua`. Le thème
+`default` n'en porte pas. La clé frontmatter `theme:` est parsée par regex simple
+(premier bloc `---…---`, clé racine non indentée, valeur nue ou entre guillemets,
+caractères `[A-Za-z0-9_-]`) ; allowlist = noms des dossiers sous `themes/` ; clé
+absente ou hors allowlist → `default`. Le thème sélectionné détermine `--template`,
+`--resource-path`, `TEXINPUTS` et les montages conteneur (dossier `<styleDir>/themes/<slug>/`
+monté en lecture seule).
+
+Ordre d'application : `table`, `admonition`, `callouts`, `assets`, `metadata`, `codealias`,
+filtres du thème, puis `safety` en dernier (il nettoie ce qui subsiste). Le contrat impose
+uniquement que `safety` tourne **après** les autres, et que `admonition` précède
+`callouts` (la syntaxe du contrat est traitée en priorité ; les deux filtrent émettent
+les mêmes environnements).
 
 ## 7. Mesures de temps (contrat de la Phase 1)
 
@@ -208,7 +226,7 @@ priorité ; les deux filtrent émettent les mêmes environnements).
 | `UPLOADS_DIR` | `/uploads` (ro) | lecture des assets |
 | `RESULTS_DIR` | `/results` (rw) | écriture des rendus |
 | `TMP_DIR` | `/workspace` (tmpfs) | répertoires par tâche |
-| `STYLE_DIR` | `/style` (ro, image) | `template.latex`, `template-style.sty`, filtres, `preview.css` |
+| `STYLE_DIR` | `/style` (ro, image) | registre de thèmes `themes/<slug>/` (`template.latex`, `template-style.sty`, `filters/*.lua`), `preview.css` (HTML) |
 | `WORKER_CONCURRENCY` | `2` | slots BullMQ |
 | `NODE_ENV` | `production` | |
 

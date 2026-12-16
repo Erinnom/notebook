@@ -192,3 +192,23 @@ la syntaxe native du template (`note/tip/warning/important`) est acceptée en pl
 `--highlight-style=tango` (jeu de couleurs documenté par le template). Le `.sty`
 interne `notebook.sty` est supprimé. Mise à jour future = remplacer les trois
 fichiers vendorés (sha256 consignés dans les en-têtes) + rejouer les tests worker.
+Emplacement depuis D14 : `worker/style/themes/default/` (les en-têtes de provenance
+et les sha256 sont inchangés).
+
+### D14 — Registre de thèmes PDF (worker/style/themes/)
+Le style PDF est sélectionnable par document via la clé frontmatter `theme:`.
+Structure : `worker/style/themes/<slug>/` contient `template.latex` +
+`template-style.sty` (noms **conservés** pour TEXINPUTS/--resource-path) et peut
+porter des `filters/*.lua` supplémentaires (appliqués après les filtres globaux,
+avant `safety.lua`). Le thème `default` est le template vendoré D13 déplacé tel
+quel (git mv, provenance/sha256 conservés) ; `sobre` est un premier thème
+dérivé (monochrome noir/blanc, titres sobres, admonitions en encadrés fins
+identiques, tableaux à règles fines — mêmes environnements et macros `tpl*` que
+le contrat, donc filtres globaux inchangés).
+Sélection (worker/src/render.ts) : parsing de la clé `theme:` par regex simple
+(premier bloc `---…---`, clé racine non indentée, valeur nue ou entre guillemets,
+`[A-Za-z0-9_-]`) ; **allowlist = noms des dossiers** sous `themes/` (ajouter un
+thème = créer son dossier) ; clé absente ou inconnue → `default` (jamais d'erreur).
+Le dossier du thème est utilisé pour `--template`, `--resource-path`, `TEXINPUTS`
+et le montage podman en lecture seule. Coût : un dossier par thème, zéro config.
+HTML inchangé (le thème ne pilote que le PDF ; `preview.css` reste global).

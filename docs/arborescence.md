@@ -38,10 +38,13 @@ notebook/
 │   │   ├── admonition.lua
 │   │   ├── assets.lua
 │   │   ├── callouts.lua          # filtre du template PDF (Erinnom/pdf-template)
+│   │   ├── metadata.lua          # normalisation du frontmatter (accent, logos, \today)
+│   │   ├── codealias.lua         # aliases de langages → noms canoniques
 │   │   └── safety.lua
 │   ├── style/
-│   │   ├── template.latex        # squelette pandoc PDF (Erinnom/pdf-template)
-│   │   ├── template-style.sty    # style du template (polices, couleurs, encadrés)
+│   │   ├── themes/               # registre de thèmes PDF (clé frontmatter `theme:`)
+│   │   │   ├── default/          # template.latex + template-style.sty (Erinnom/pdf-template)
+│   │   │   └── sobre/            # thème monochrome + filters/sobre.lua
 │   │   └── preview.css           # CSS d'aperçu HTML (pas de template HTML en v1)
 │   ├── texmf/
 │   │   └── texmf.cnf             # openin_any=p, openout_any=p

@@ -1,0 +1,204 @@
+%% ============================================================
+%%  PROVENANCE : https://github.com/Erinnom/pdf-template
+%%  commit df035decfb95552b76037e394ca2c3df56ea6a28 (2026-12-01,
+%%  « Fix compilation errors for TeX Live 2026+ ») — fichier repris
+%%  tel quel ; sha256 : 78a69de5… (cf. docs/decisions.md D13).
+%% ============================================================
+%% ============================================================
+%%  THEME : sobre — registre de thèmes Notebook
+%%  (worker/style/themes/, cf. docs/decisions.md D14).
+%%  Squelette identique à themes/default/template.latex (agnostique
+%%  du style visuel) ; le thème « sobre » est porté par son propre
+%%  template-style.sty (noir/blanc, encadrés simples, règles fines).
+%% ============================================================
+%% ============================================================
+%%  template.latex : template pandoc (pdf-engine xelatex / lualatex)
+%%  Le style visuel est dans template-style.sty (même dossier).
+%% ============================================================
+\documentclass[a4paper,11pt]{article}
+\usepackage{iftex}
+\usepackage{template-style}
+$if(accent)$
+\definecolor{accent}{HTML}{$accent$}
+$endif$
+
+% ---------- Métadonnées PDF ----------
+\hypersetup{
+  pdftitle={$title-meta$},
+  pdfauthor={$author-meta$},
+  pdfcreator={pandoc + XeLaTeX}
+}
+$if(logo)$
+\renewcommand{\tplLogo}{$logo$}
+$endif$
+$if(logo-width)$
+\renewcommand{\tplLogoWidth}{$logo-width$}
+$endif$
+$if(logo-header)$
+\renewcommand{\tplHeaderLogo}{$logo-header$}
+$endif$
+$if(changelog-title)$
+\renewcommand{\tplChangelogTitle}{$changelog-title$}
+$endif$
+$if(changelog)$
+\renewcommand{\tplChangelog}{%
+$for(changelog)$
+  \tplChangelogRow{$changelog.version$}{$changelog.date$}{$changelog.author$}{$changelog.changes$}%
+$endfor$
+}
+$endif$
+\renewcommand{\tplHeaderTitle}{$title$}
+\renewcommand{\tplFooterText}{$for(author)$$author$$sep$, $endfor$}
+$if(version)$
+\renewcommand{\tplDocVersion}{$version$}
+$endif$
+$if(confidentiality)$
+\renewcommand{\tplDocConfidentiality}{$confidentiality$}
+$endif$
+$if(copyright)$
+\renewcommand{\tplCopyright}{$copyright$}
+$endif$
+
+$if(listings)$
+\newcommand{\passthrough}[1]{#1}
+$endif$
+$if(highlighting-macros)$
+$highlighting-macros$
+% Coupure des longues lignes + taille de police + encadré de code
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\},fontsize=\small}
+\renewenvironment{Shaded}{\begin{codebox}}{\end{codebox}}
+$endif$
+% Tableaux : toujours chargés (le filtre callouts.lua génère les longtable)
+\usepackage{longtable,booktabs,array}
+$if(multirow)$
+\usepackage{multirow}
+$endif$
+\usepackage{calc} % for calculating minipage widths
+\makeatletter
+\newcounter{none}
+\makeatother
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+% Allow footnotes in longtable head/foot
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\makesavenoteenv{longtable}
+$if(graphics)$
+\makeatletter
+\def\maxwidth{\ifdim\Gin@nat@width>\linewidth\linewidth\else\Gin@nat@width\fi}
+\def\maxheight{\ifdim\Gin@nat@height>\textheight\textheight\else\Gin@nat@height\fi}
+\makeatother
+% Scale images if necessary, so that they will not overflow the page margins
+\setkeys{Gin}{width=\maxwidth,height=\maxheight,keepaspectratio}
+\makeatletter
+\def\fps@figure{htbp}
+\makeatother
+$endif$
+$if(svg)$
+\usepackage{svg}
+$endif$
+$if(strikeout)$
+\ifLuaTeX
+  \usepackage{luacolor}
+  \usepackage[soul]{lua-ul}
+\else
+  \usepackage{soul}
+\fi
+$endif$
+$if(numbersections)$
+\setcounter{secnumdepth}{$if(secnumdepth)$$secnumdepth$$else$3$endif$}
+$else$
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+$endif$
+$if(toc-title)$
+\renewcommand*\contentsname{$toc-title$}
+$endif$
+$if(abstract-title)$
+\renewcommand{\abstractname}{$abstract-title$}
+$endif$
+$if(csl-refs)$
+\newlength{\cslhangindent}
+\setlength{\cslhangindent}{1.5em}
+\newlength{\csllabelwidth}
+\setlength{\csllabelwidth}{3em}
+\newlength{\cslentryspacingunit} % times entry-spacing
+\setlength{\cslentryspacingunit}{\parskip}
+\newenvironment{CSLReferences}[2] % #1 hanging-ident, #2 entry spacing
+ {% don't indent paragraphs
+  \setlength{\parindent}{0pt}
+  % turn on hanging indent if param 1 is 1
+  \ifodd #1
+  \let\oldpar\par
+  \def\par{\hangindent=\cslhangindent\oldpar}
+  \fi
+  % set entry spacing
+  \setlength{\parskip}{#2\cslentryspacingunit}
+ }%
+ {}
+\usepackage{calc}
+\makeatletter
+\newcounter{none}
+\makeatother
+\newcommand{\CSLBlock}[1]{#1\hfill\break}
+\newcommand{\CSLLeftMargin}[1]{\parbox[t]{\csllabelwidth}{#1}}
+\newcommand{\CSLRightInline}[1]{\parbox[t]{\linewidth - \csllabelwidth}{#1}\break}
+\newcommand{\CSLIndent}[1]{\hspace{\cslhangindent}#1}
+$endif$
+$if(lang)$
+\ifLuaTeX
+\usepackage[bidi=basic]{babel}
+\else
+\usepackage[bidi=default]{babel}
+\fi
+$if(babel-lang)$
+\babelprovide[main,import]{$babel-lang$}
+$endif$
+$for(babel-otherlangs)$
+\babelprovide[import]{$babel-otherlangs$}
+$endfor$
+% get rid of language-specific shorthands (see #6817):
+\let\LanguageShortHands\languageshorthands
+\def\languageshorthands#1{}
+$endif$
+$for(header-includes)$
+$header-includes$
+$endfor$
+
+\title{$title$}
+\author{$for(author)$$author$$sep$ \and $endfor$}
+\date{$if(date)$$date$$else$\today$endif$}
+
+\begin{document}
+$for(include-before)$
+$include-before$
+$endfor$
+$if(title)$
+$if(titlepage)$
+\tplMakeCover{$title$}{$subtitle$}{$for(author)$$author$$sep$ \\ $endfor$}{$if(date)$$date$$else$\today$endif$}{$institution$}
+$else$
+\tplMakeTitleBlock{$title$}{$subtitle$}{$for(author)$$author$$sep$, $endfor$}{$if(date)$$date$$else$\today$endif$}{$institution$}
+$endif$
+$endif$
+$if(abstract)$
+\begin{abstract}
+$abstract$
+\end{abstract}
+$endif$
+$if(toc)$
+{
+$if(toc-depth)$
+\setcounter{tocdepth}{$toc-depth$}
+$endif$
+\tableofcontents
+}
+\clearpage
+$endif$
+
+$body$
+
+$for(include-after)$
+$include-after$
+$endfor$
+\end{document}

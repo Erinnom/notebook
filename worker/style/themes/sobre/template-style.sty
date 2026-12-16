@@ -1,0 +1,298 @@
+%% ============================================================
+%%  template-style.sty — thème « sobre » (Notebook)
+%%  Registre de thèmes : worker/style/themes/<slug>/
+%%  (cf. docs/decisions.md D14). Dérivé du style vendoré
+%%  themes/default/template-style.sty (Erinnom/pdf-template,
+%%  commit df035dec — cf. D13) avec une refonte monochrome :
+%%    - palette noir/blanc/gris (accent = noir, redéfinissable
+%%      via la clé frontmatter `accent`) ;
+%%    - titres sobres (gras noir, sans filet coloré) ;
+%%    - admonitions : encadrés fins simples, tous identiques ;
+%%    - tableaux : règles fines (booktabs allégées).
+%%  Contrat inchangé : mêmes environnements (calloutnote,
+%%  callouttip, calloutwarning, calloutimportant, codebox),
+%%  mêmes macros tpl* que le squelette template.latex.
+%%  Moteur requis : XeLaTeX ou LuaLaTeX.
+%% ============================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{template-style}[2026/12/16 Theme sobre — Notebook]
+
+% ---------- Packages ----------
+\RequirePackage[a4paper,margin=2.5cm,headheight=22pt,footskip=1.2cm]{geometry}
+\RequirePackage{etoolbox}
+\RequirePackage{fontspec}
+\RequirePackage{amsmath}
+\RequirePackage{unicode-math}
+\RequirePackage{microtype}
+\RequirePackage[dvipsnames,table]{xcolor}
+\RequirePackage{graphicx}
+\RequirePackage{booktabs,array,tabularx}
+\RequirePackage{titlesec}
+\RequirePackage{fancyhdr}
+\RequirePackage[skins,breakable]{tcolorbox}
+\RequirePackage{listings}
+\RequirePackage{fvextra}
+\RequirePackage[font=small,labelfont={bf,sf,color=accent},labelsep=period]{caption}
+\RequirePackage{xurl}
+\RequirePackage{hyperref}
+
+% ---------- Couleurs (noir / blanc / gris) ----------
+% accent : noir — sert de couleur « d'encre forte » (en-têtes de
+% tableaux via \cellcolor{accent}, filets, liens). Redéfinissable
+% par le template : \definecolor{accent}{HTML}{RRGGBB} (clé
+% frontmatter `accent`, normalisée par filters/metadata.lua).
+\definecolor{accent}{HTML}{000000}
+\definecolor{deep}{HTML}{000000}   % titres : noir pur
+\definecolor{ink}{HTML}{000000}    % texte : noir pur
+\definecolor{muted}{HTML}{595959}  % texte secondaire : gris moyen
+\AtBeginDocument{\color{ink}}
+
+% ---------- Polices ----------
+%mêmes polices que le thème default (présentes dans l'image
+% texlive/texlive du worker) ; la sobriété vient de la mise
+% en page, pas des polices.
+\setmainfont{Carlito}
+\setsansfont{Carlito}
+\setmonofont[Scale=MatchLowercase]{Latin Modern Mono}
+\IfFontExistsTF{TeX Gyre Pagella Math}
+  {\setmathfont{TeX Gyre Pagella Math}}
+  {\setmathfont{Latin Modern Math}}
+
+% ---------- Mise en page du texte ----------
+\linespread{1.08}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.7em plus 0.2em minus 0.1em}
+\setlength{\emergencystretch}{3em}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\renewcommand{\labelitemi}{\textbullet}
+\renewcommand{\labelitemii}{\textendash}
+\renewcommand{\arraystretch}{1.2}
+% Règles fines (tableaux) : booktabs allégé.
+\setlength{\heavyrulewidth}{0.5pt}
+\setlength{\lightrulewidth}{0.3pt}
+\setlength{\aboverulesep}{0.8pt}
+\setlength{\belowrulesep}{0.8pt}
+
+% ---------- Liens ----------
+% colorlinks noir : les liens restent lisibles sans ajout chromatique.
+\hypersetup{colorlinks=true,linkcolor=ink,urlcolor=ink,citecolor=ink}
+
+% ---------- Titres sobres ----------
+% gras noir, pas de filet, espacement compact.
+\titleformat{\section}
+  {\sffamily\bfseries\Large\color{ink}}{\thesection}{0.7em}{}
+  [\vspace{0.2em}{\color{ink!60}\titlerule[0.3pt]}]
+\titleformat{\subsection}
+  {\sffamily\bfseries\large\color{ink}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+  {\sffamily\bfseries\normalsize\color{ink}}{\thesubsubsection}{0.7em}{}
+\titleformat{\paragraph}[runin]
+  {\sffamily\bfseries\color{ink}}{}{0pt}{}
+\titleformat{\subparagraph}[runin]
+  {\sffamily\bfseries\itshape\color{ink}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{2.2ex plus 0.6ex minus 0.2ex}{1.2ex plus 0.2ex}
+\titlespacing*{\subsection}{0pt}{1.8ex plus 0.5ex minus 0.2ex}{0.9ex plus 0.2ex}
+\titlespacing*{\subsubsection}{0pt}{1.5ex plus 0.4ex minus 0.2ex}{0.7ex plus 0.2ex}
+
+% ---------- Logo ----------
+% \renewcommand{\tplLogo}{logo.png}          : logo de la page de garde
+% \renewcommand{\tplLogoWidth}{5cm}          : largeur maximale
+% \renewcommand{\tplHeaderLogo}{logo.png}    : petit logo dans l'en-tête (optionnel)
+\newcommand{\tplLogo}{}
+\newcommand{\tplLogoWidth}{5cm}
+\newcommand{\tplLogoMaxHeight}{3cm}
+\newcommand{\tplHeaderLogo}{}
+
+% ---------- En-têtes et pieds de page ----------
+\newcommand{\tplHeaderTitle}{}
+\newcommand{\tplFooterText}{}
+\newcommand{\tplDocVersion}{}
+\newcommand{\tplDocConfidentiality}{}
+\newcommand{\tplCopyright}{}
+\newcommand{\tplFooterMeta}{%
+  \sffamily\footnotesize\color{muted}%
+  \ifdefempty{\tplDocVersion}{}{\tplDocVersion}%
+  \ifdefempty{\tplDocVersion}{}{%
+    \ifdefempty{\tplDocConfidentiality}{}{\,\textperiodcentered\,}}%
+  \ifdefempty{\tplDocConfidentiality}{}{\tplDocConfidentiality}%
+  \ifdefempty{\tplCopyright}{}{%
+    \ifboolexpr{test{\ifdefempty{\tplDocVersion}} and test{\ifdefempty{\tplDocConfidentiality}}}
+      {}{\par}%
+    \tplCopyright}%
+}
+\newcommand{\tplFooterLeftBox}{%
+  \parbox[t]{0.34\textwidth}{\raggedright\sffamily\footnotesize\color{muted}\tplFooterText}}
+\newcommand{\tplFooterCenterBox}{%
+  \parbox[t]{0.28\textwidth}{\centering\tplFooterMeta}}
+\newcommand{\tplFooterRightBox}{%
+  \parbox[t]{0.1\textwidth}{\raggedleft\sffamily\footnotesize\color{ink}\bfseries\thepage}}
+\renewcommand{\sectionmark}[1]{\markright{\thesection\ #1}}
+% Filet d'en-tête : noir fin.
+\renewcommand{\headrule}{{\color{ink!50}\hrule width\headwidth height\headrulewidth}}
+\renewcommand{\footrule}{}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancyhead[L]{\sffamily\footnotesize\color{muted}\tplHeaderTitle}
+\fancyhead[R]{\sffamily\footnotesize\color{muted}\rightmark%
+  \ifdefempty{\tplHeaderLogo}{}{\hspace{0.8em}\raisebox{-0.25\height}{\includegraphics[height=0.6cm]{\tplHeaderLogo}}}}
+\fancyfoot[L]{\tplFooterLeftBox}
+\fancyfoot[C]{\tplFooterCenterBox}
+\fancyfoot[R]{\tplFooterRightBox}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \fancyfoot[L]{\tplFooterLeftBox}%
+  \fancyfoot[C]{\tplFooterCenterBox}%
+  \fancyfoot[R]{\tplFooterRightBox}%
+}
+
+% ---------- Encadrés sobres ----------
+% Style générique : 2 arguments, le second = titre (premier : factice,
+% pgfkeys ne définit pas de forme « 1 args » — cf. .style 2 args).
+% Encadré fin noir sur fond blanc, titre gras noir — tous les encadrés
+% sont visuellement identiques (thème monochrome : note/tip/warning/
+% important se distinguent par leur titre, pas par la couleur).
+\tcbset{
+  sobrecallout/.style 2 args={
+    enhanced, breakable, sharp corners,
+    boxrule=0.4pt, colframe=ink, colback=white,
+    coltitle=ink, colbacktitle=white,
+    fonttitle=\sffamily\bfseries, title={#2},
+    toptitle=3pt, bottomtitle=-2pt,
+    left=10pt, right=8pt, top=3pt, bottom=5pt,
+    before skip=8pt, after skip=10pt
+  }
+}
+\newtcolorbox{calloutnote}[1]{sobrecallout={}{#1}}
+\newtcolorbox{callouttip}[1]{sobrecallout={}{#1}}
+\newtcolorbox{calloutwarning}[1]{sobrecallout={}{#1}}
+\newtcolorbox{calloutimportant}[1]{sobrecallout={}{#1}}
+
+% Citations : encadré fin, italique.
+\newtcolorbox{quotebox}{
+  enhanced, breakable, sharp corners,
+  boxrule=0.4pt, colframe=ink!60, colback=white,
+  left=10pt, right=8pt, top=4pt, bottom=4pt,
+  before skip=8pt, after skip=10pt
+}
+\renewenvironment{quote}{\begin{quotebox}\itshape}{\end{quotebox}}
+
+% Résumé
+\renewenvironment{abstract}
+  {\begin{calloutnote}{\abstractname}}
+  {\end{calloutnote}}
+
+% Blocs de code : encadré fin, fond gris très clair.
+\newtcolorbox{codebox}{
+  enhanced, breakable, sharp corners,
+  boxrule=0.4pt, colframe=ink, colback=black!3,
+  left=8pt, right=6pt, top=4pt, bottom=4pt,
+  before skip=8pt, after skip=10pt
+}
+% Coloration monochrome (listings).
+\lstdefinestyle{tpl}{
+  basicstyle=\ttfamily\small, breaklines=true, columns=fullflexible,
+  keepspaces=true, showstringspaces=false,
+  keywordstyle=\bfseries,
+  commentstyle=\color{ink!60}\itshape,
+  aboveskip=0pt, belowskip=0pt, xleftmargin=0pt, frame=none
+}
+\lstset{style=tpl}
+
+% ---------- Tableaux à règles fines ----------
+% Environnement à placer autour d'un tabular :
+%   \begin{tpltable} \begin{tabular}{llcr}
+%     \tplth{Col 1} & \tplth{Col 2} & ... \\
+%     ... \\
+%     \bottomrule
+%   \end{tabular} \end{tpltable}
+% En-tête : bande noir (accent) / texte blanc — callouts.lua impose
+% \cellcolor{accent}\color{white} sur les cellules d'en-tête.
+\newcommand{\tplth}[1]{\cellcolor{accent}\textcolor{white}{\textbf{#1}}}
+\newenvironment{tpltable}
+  {\begingroup\small\arrayrulecolor{ink}\setlength{\heavyrulewidth}{0.5pt}%
+   \renewcommand{\arraystretch}{1.35}\rowcolors{2}{black!5}{white}}
+  {\endgroup}
+
+% ---------- Historique des versions (page de garde) ----------
+\newcommand{\tplChangelog}{}
+\newcommand{\tplChangelogTitle}{Historique des versions}
+\newcommand{\tplChangelogRow}[4]{#1 & #2 & #3 & #4 \\}
+\newcommand{\tplMakeChangelog}{%
+  \ifdefempty{\tplChangelog}{}{%
+    {\sffamily\bfseries\small\color{ink}\tplChangelogTitle\par}\vspace{0.5em}%
+    \begingroup\footnotesize\sffamily\arrayrulecolor{ink}\setlength{\heavyrulewidth}{0.5pt}%
+    \renewcommand{\arraystretch}{1.3}\rowcolors{2}{black!5}{white}%
+    \noindent\begin{tabularx}{\linewidth}{@{\hspace{4pt}}l l l X@{\hspace{4pt}}}
+      \rowcolor{accent}\textcolor{white}{\textbf{Version}} &
+      \textcolor{white}{\textbf{Date}} &
+      \textcolor{white}{\textbf{Auteur}} &
+      \textcolor{white}{\textbf{Modifications}} \\
+      \tplChangelog
+      \bottomrule
+    \end{tabularx}%
+    \endgroup\par\vspace{1.8em}%
+  }%
+}
+
+% ---------- Page de garde ----------
+% \tplMakeCover{titre}{sous-titre}{auteur(s)}{date}{organisation}
+% Sobre : pas de bande colorée, titre noir gras, filet fin sous le titre.
+\newcommand{\tplMakeCover}[5]{%
+  \begin{titlepage}
+    \thispagestyle{empty}
+    \ifdefempty{\tplLogo}
+      {\vspace*{0.16\textheight}}
+      {\vspace{1.5em}%
+       {\raggedright\includegraphics[width=\tplLogoWidth,height=\tplLogoMaxHeight,keepaspectratio]{\tplLogo}\par}%
+       \vspace*{0.08\textheight}}
+    {\raggedright\sffamily\bfseries\fontsize{30}{35}\selectfont\color{ink}#1\par}%
+    \vspace{0.3em}\noindent{\color{ink!60}\rule{\linewidth}{0.5pt}}\par
+    \ifblank{#2}{}{\vspace{1.1em}{\raggedright\sffamily\Large\color{muted}#2\par}}
+    \vfill
+    \tplMakeChangelog
+    \begingroup
+    \setlength{\parskip}{0pt}% bloc auteur / organisation / date resserré
+    \ifblank{#3}{}{{\sffamily\large\bfseries #3\par}}
+    \ifblank{#5}{}{\vspace{0.4em}{\sffamily\color{muted}#5\par}}
+    \ifblank{#4}{}{\vspace{0.15em}{\sffamily\color{muted}#4\par}}
+    \endgroup
+  \end{titlepage}%
+}
+
+% Bloc de titre compact (sans page de garde)
+\newcommand{\tplMakeTitleBlock}[5]{%
+  {\raggedright\sffamily\bfseries\fontsize{22}{26}\selectfont\color{ink}#1\par}%
+  \vspace{0.3em}\noindent{\color{ink!60}\rule{\linewidth}{0.5pt}}\par
+  \ifblank{#2}{}{\vspace{0.5em}{\raggedright\sffamily\Large\color{muted}#2\par}}
+  \vspace{0.8em}
+  {\sffamily\color{muted}%
+   \ifblank{#3}{}{\textbf{#3}\quad}%
+   \ifblank{#5}{}{#5\quad}%
+   \ifblank{#4}{}{#4}\par}
+  \vspace{1.2em}%
+}
+
+%% ------------------------------------------------------------------
+%% PATCH LOCAL (Notebook) — même correctif que le thème default.
+%% pandoc >= 3.1.7 enveloppe chaque image de \pandocbounded{...} dans
+%% son writer LaTeX ; sans définition, la compilation échoue.
+%% Définition reprise telle quelle du template pandoc par défaut
+%% (pandoc 3.14) : borne l'image pour qu'elle tienne dans la hauteur
+%% ET la largeur de la zone de texte.
+%% ------------------------------------------------------------------
+\makeatletter
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{% scales image to fit in text height/width
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi% select the smaller of both
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi%
+}
+\makeatother
+
+\endinput

@@ -19,7 +19,8 @@ export interface WorkerEnv {
   resultsDir: string;
   /** Répertoires par tâche (tmpfs en production). */
   tmpDir: string;
-  /** template.latex + template-style.sty (PDF), preview.css (HTML). */
+  /** Registre de thèmes PDF `themes/<slug>/` (template.latex +
+    *  template-style.sty + filters/*.lua), preview.css (HTML). */
   styleDir: string;
   /** Filtres Lua (par défaut : <dossierDuPaquet>/filters). */
   filtersDir: string;

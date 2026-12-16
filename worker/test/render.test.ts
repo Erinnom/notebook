@@ -4,8 +4,9 @@
  * Couvre : validateurs du contrat (§2/§3), sanitisation d'erreur,
  * extraction d'assets, lecture du pageCount, rendus bout-en-bout
  * (HTML + PDF) de fixtures/reference.md avec preuve de neutralisation
- * des éléments hostiles, et normalisation du frontmatter YAML
- * (metadata.lua : accent, logos, booléens).
+ * des éléments hostiles, normalisation du frontmatter YAML
+ * (metadata.lua : accent, logos, booléens, \today) et registre de
+ * thèmes PDF (clé frontmatter `theme:`).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import fs from "node:fs";
@@ -28,6 +29,10 @@ import {
   pageCountFromLatexLog,
   sha256Hex,
   detectEngine,
+  parseThemeKey,
+  resolveThemeSlug,
+  listThemeSlugs,
+  DEFAULT_THEME,
   type LatexEngine,
 } from "../src/render.js";
 import { loadEnv, workerRoot } from "../src/env.js";
@@ -340,7 +345,10 @@ e2e("rendu PDF de reference.md", () => {
     expect(tex).toContain("\\documentclass[a4paper,11pt]{article}");
     expect(tex).toContain("\\usepackage{template-style}");
     // Le style vendoré porte la palette Glacis du template et la police Carlito.
-    const sty = fs.readFileSync(path.join(workerRoot, "style", "template-style.sty"), "utf8");
+    const sty = fs.readFileSync(
+      path.join(workerRoot, "style", "themes", "default", "template-style.sty"),
+      "utf8",
+    );
     expect(sty).toContain("\\definecolor{accent}");
     expect(sty).toContain("Carlito");
   });
@@ -588,5 +596,121 @@ e2e("\\today : date du jour en HTML", () => {
     expect(html).not.toMatch(/\\today(?![A-Za-z])/);
     // \todayfoo traverse intact (autre nom de commande)
     expect(html).toContain("\\todayfoo");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Registre de thèmes PDF : clé frontmatter `theme:` (contrat §5/§6)  */
+/* ------------------------------------------------------------------ */
+
+describe("parseThemeKey / resolveThemeSlug (§5/§6)", () => {
+  it("extrait la clé theme du frontmatter (nue ou quotée)", () => {
+    expect(parseThemeKey("---\ntheme: sobre\n---\n\ncorps\n")).toBe("sobre");
+    expect(parseThemeKey('---\ntitle: "T"\ntheme: "sobre"\n---\n\ncorps\n')).toBe("sobre");
+    expect(parseThemeKey("---\ntheme:\tdefault\n---\n\nx\n")).toBe("default");
+  });
+
+  it("retourne null sans frontmatter, sans clé, ou hors bloc", () => {
+    expect(parseThemeKey("# Sans frontmatter\nteme: sobre\n")).toBeNull();
+    expect(parseThemeKey("---\ntitle: T\n---\n\ntheme: sobre\n")).toBeNull(); // hors bloc
+    expect(parseThemeKey("---\ntheme-slash: x\ntheme: \n---\n\nx\n")).toBeNull(); // vide
+    // clé indentée (imbriquée YAML) : pas la clé racine
+    expect(parseThemeKey("---\nmeta:\n  theme: x\n---\n\nx\n")).toBeNull();
+    // commentaire YAML
+    expect(parseThemeKey("---\n# theme: x\n---\n\nx\n")).toBeNull();
+  });
+
+  it("allowlist = noms de dossiers ; inconnu ou absent → default", () => {
+    const styleDir = path.join(workerRoot, "style");
+    const slugs = listThemeSlugs(styleDir);
+    expect(slugs).toContain("default");
+    expect(slugs).toContain("sobre");
+    expect(resolveThemeSlug("---\ntheme: sobre\n---\n\nx\n", styleDir)).toBe("sobre");
+    expect(resolveThemeSlug("---\ntheme: inconnu\n---\n\nx\n", styleDir)).toBe(DEFAULT_THEME);
+    expect(resolveThemeSlug("# sans frontmatter\n", styleDir)).toBe(DEFAULT_THEME);
+    expect(resolveThemeSlug("---\ntitle: T\n---\n\nx\n", styleDir)).toBe(DEFAULT_THEME);
+  });
+});
+
+e2e("thème sobre : PDF rendu avec le style du thème", () => {
+  let tex = "";
+  let log = "";
+  let pageCount = 0;
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env } = testEnv("theme-sobre");
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", `---
+title: "Document sobre"
+theme: sobre
+---
+
+# Chapitre
+
+::: note
+Encadré de note.
+:::
+
+\`\`\`
+bloc de code sans langage
+\`\`\`
+`);
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    pageCount = res.pageCount ?? 0;
+    const jobDir = path.join(env.tmpDir, job.jobId);
+    tex = await fsp.readFile(path.join(jobDir, "output.tex"), "utf8");
+    log = await fsp.readFile(path.join(jobDir, "output.log"), "utf8");
+  }, 120_000);
+
+  it("le .tex porte la signature du thème sobre (template + filtre de thème)", () => {
+    // marqueur du template du thème
+    expect(tex).toContain("THEME : sobre");
+    // filtre de thème <themeDir>/filters/sobre.lua (après les globaux) :
+    // marqueur spécifique émis en tête du corps du document
+    expect(tex).toContain("FILTRE-DE-THEME : sobre");
+    // les environnements du sty sobre sont bien émis par les filtres
+    expect(tex).toContain("\\begin{calloutnote}{Note}");
+    expect(tex).toContain("\\begin{codebox}");
+  });
+
+  it("le .log atteste le chargement du template-style.sty du thème", () => {
+    // signature \ProvidesPackage du sty sobre (le .log porte la ligne
+    // « Package: template-style <date> Theme sobre — Notebook »).
+    expect(log).toMatch(/Package: template-style .*Theme sobre/);
+  });
+
+  it("PDF valide avec au moins une page", () => {
+    expect(pageCount).toBeGreaterThanOrEqual(1);
+  });
+});
+
+e2e("thème inconnu : repli sur default", () => {
+  let tex = "";
+  let engine: LatexEngine | null = null;
+
+  beforeAll(async () => {
+    const { env } = testEnv("theme-inconnu");
+    engine = await detectEngine(env);
+    const job = makeJob("pdf", `---
+title: "Thème fantôme"
+theme: nexistepas
+---
+
+# x
+`);
+    const res = await renderJob(job, { env, engine, keepTmp: true });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    tex = await fsp.readFile(path.join(env.tmpDir, job.jobId, "output.tex"), "utf8");
+  }, 120_000);
+
+  it("le .tex est celui du thème default (provenance Erinnom, pas de marqueur sobre)", () => {
+    expect(tex).toContain("Erinnom/pdf-template");
+    expect(tex).toContain("\\usepackage{template-style}");
+    expect(tex).not.toContain("THEME : sobre");
+    expect(tex).not.toContain("FILTRE-DE-THEME");
   });
 });

@@ -82,9 +82,11 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
   l'entrée, exécution pandoc → (PDF : XeLaTeX ; HTML : sortie directe), écriture du
   résultat dans `render-results/`, nettoyage.
 - Filtres Lua embarqués (`worker/filters/table.lua`, `worker/filters/admonition.lua`,
-  `worker/filters/callouts.lua`…), template PDF embarqué
-  (`worker/style/template.latex` + `worker/style/template-style.sty`, repris du dépôt
-  Erinnom/pdf-template), CSS d'aperçu embarqué (`worker/style/preview.css`). Les
+  `worker/filters/callouts.lua`…), registre de thèmes PDF
+  (`worker/style/themes/<slug>/template.latex` + `template-style.sty` +
+  `filters/*.lua` ; le thème `default` est repris du dépôt Erinnom/pdf-template —
+  cf. décisions D13/D14), sélectionné par la clé frontmatter `theme:` ;
+  CSS d'aperçu embarqué (`worker/style/preview.css`). Les
   utilisateurs ne téléversent ni `.sty` ni filtres en v1.
 - CLI de développement (`npx tsx worker/src/cli.ts <fichier.md>`) : même pipeline
   qu'en tâche, utilisé par la Phase 1 pour les mesures de temps.

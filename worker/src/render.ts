@@ -5,7 +5,8 @@
  *   1. préparation   : TMP_DIR/<jobId>/, input.md, copie des assets, manifeste ;
  *   2. réécriture    : déléguée au filtre Lua assets.lua (option prévue par le §4.2) ;
  *   3. pandoc        : drapeaux §5 (--sandbox, -raw_tex-raw_attribute, filtres §6,
- *                      --resource-path, --template=template.latex pour le PDF) ;
+ *                      --resource-path, registre de thèmes : --template du thème
+ *                      sélectionné par la clé frontmatter `theme:`, repli `default`) ;
  *   4. XeLaTeX       : via le « engine » abstrait (binaire ou podman), jusqu'à
  *                      3 passes jusqu'à stabilisation des références ;
  *   5. post-traitement : validation (%PDF, taille, pageCount) + déplacement vers
@@ -45,6 +46,60 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGES_PER_DOC = 50;
 /** Passes XeLaTeX maximum (contrat §4.4). */
 export const LATEX_MAX_PASSES = 3;
+
+/* ------------------------------------------------------------------ */
+/* Registre de thèmes PDF (§5/§6 : worker/style/themes/<slug>/)       */
+/* ------------------------------------------------------------------ */
+
+/** Sous-dossier de STYLE_DIR hébergeant les thèmes. */
+export const THEMES_SUBDIR = "themes";
+/** Thème appliqué quand la clé `theme` est absente ou inconnue. */
+export const DEFAULT_THEME = "default";
+
+/** Thèmes disponibles = noms des dossiers sous <styleDir>/themes/
+ *  (l'allowlist EST la liste des dossiers : ajouter un thème =
+ *  créer son dossier). */
+export function listThemeSlugs(styleDir: string): string[] {
+  try {
+    return fs
+      .readdirSync(path.join(styleDir, THEMES_SUBDIR), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Clé `theme:` du frontmatter, parsée par regex simple : premier bloc
+ *  `---…---` du document, clé en début de ligne (non indentée), valeur
+ *  nue ou entre guillemets, caractères [A-Za-z0-9_-]. `null` si absent. */
+export function parseThemeKey(markdown: string): string | null {
+  const fm = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (fm === null || fm[1] === undefined) return null;
+  const key = fm[1].match(/^theme:[ \t]*"?([A-Za-z0-9_-]+)"?[ \t]*$/m);
+  return key !== null && key[1] !== undefined ? key[1] : null;
+}
+
+/** Sélection du thème : clé absente ou hors allowlist → `default`. */
+export function resolveThemeSlug(markdown: string, styleDir: string): string {
+  const key = parseThemeKey(markdown);
+  if (key === null) return DEFAULT_THEME;
+  return listThemeSlugs(styleDir).includes(key) ? key : DEFAULT_THEME;
+}
+
+/** Filtres supplémentaires du thème (<themeDir>/filters/*.lua, triés) :
+ *  appliqués après les filtres globaux, avant safety.lua (§6). */
+function themeFilterArgs(themeDir: string): string[] {
+  const dir = path.join(themeDir, "filters");
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((f) => f.endsWith(".lua")).sort();
+  } catch {
+    return [];
+  }
+  return names.map((f) => `--lua-filter=${path.join(dir, f)}`);
+}
 
 /* ------------------------------------------------------------------ */
 /* Exécution de processus (hard-kill SIGKILL au-delà du timeout)       */
@@ -121,8 +176,9 @@ export function runCaptured(bin: string, args: readonly string[], opts: RunOpts 
 export interface EngineCompileRequest {
   /** Répertoire de tâche (contient output.tex). */
   jobDir: string;
-  /** Dossier de style (template.latex + template-style.sty), monté en lecture seule. */
-  styleDir: string;
+  /** Dossier du thème PDF (<styleDir>/themes/<slug>/ : template-style.sty
+    *  du thème sélectionné), monté en lecture seule. */
+  themeDir: string;
   /** Chemin absolu du fichier .tex à compiler (dans jobDir). */
   texFile: string;
   maxPasses: number;
@@ -226,7 +282,7 @@ class BinaryEngine implements LatexEngine {
       TMPDIR: req.jobDir,
       OPENIN_ANY: "p",
       OPENOUT_ANY: "p",
-      TEXINPUTS: `${req.styleDir}:`,
+      TEXINPUTS: `${req.themeDir}:`,
     };
     let passes = 0;
     let exitCode = 0;
@@ -337,7 +393,7 @@ class PodmanEngine implements LatexEngine {
       "-v",
       `${req.jobDir}:${req.jobDir}`,
       "-v",
-      `${req.styleDir}:${req.styleDir}:ro`,
+      `${req.themeDir}:${req.themeDir}:ro`,
       "-v",
       `${this.fontconfigVolume}:/var/cache/fontconfig`,
       "-e",
@@ -347,7 +403,7 @@ class PodmanEngine implements LatexEngine {
       "-e",
       `TEXMFCNF=${cnfDir}`,
       "-e",
-      `TEXINPUTS=${req.styleDir}:${req.jobDir}:`,
+      `TEXINPUTS=${req.themeDir}:${req.jobDir}:`,
       this.image,
       "sh",
       "-c",
@@ -397,12 +453,13 @@ export async function detectEngine(env: WorkerEnv): Promise<LatexEngine> {
 /* Sanitisation des erreurs (contrat §8)                               */
 /* ------------------------------------------------------------------ */
 
-function scrubPaths(env: WorkerEnv, jobDir: string): string[] {
+function scrubPaths(env: WorkerEnv, jobDir: string, themeDir: string): string[] {
   return [
     jobDir,
     env.tmpDir,
     env.resultsDir,
     env.uploadsDir,
+    themeDir,
     env.styleDir,
     env.filtersDir,
     workerRoot,
@@ -523,25 +580,39 @@ async function prepareAssets(job: RenderJob, env: WorkerEnv, jobDir: string): Pr
 /* Construction des arguments pandoc (§5)                              */
 /* ------------------------------------------------------------------ */
 
-function buildPandocArgs(job: RenderJob, env: WorkerEnv, jobDir: string, inputPath: string): string[] {
+function buildPandocArgs(
+  job: RenderJob,
+  env: WorkerEnv,
+  jobDir: string,
+  inputPath: string,
+  themeDir: string,
+): string[] {
   // Ordre d'application §6 : table, admonition (syntaxe du contrat),
   // callouts (syntaxe native du template + codebox + tableaux colorés),
-  // assets, metadata (frontmatter : accent, logos, booléens), codealias,
+  // assets, metadata (frontmatter : accent, logos, booléens, \today),
+  // codealias, filtres supplémentaires du thème (<themeDir>/filters/*.lua),
   // safety EN DERNIER.
-  const filters = [
+  const globalFilters = [
     "table.lua",
     "admonition.lua",
     "callouts.lua",
     "assets.lua",
     "metadata.lua",
     "codealias.lua",
-    "safety.lua",
   ].map((f) => `--lua-filter=${path.join(env.filtersDir, f)}`);
+  const filters = [
+    ...globalFilters,
+    ...themeFilterArgs(themeDir),
+    // safety EN DERNIER : il nettoie ce qui subsiste (§6).
+    `--lua-filter=${path.join(env.filtersDir, "safety.lua")}`,
+  ];
   const common = [
     "--sandbox",
     "--from=markdown-raw_tex-raw_attribute",
     ...filters,
-    `--resource-path=${jobDir}:${env.styleDir}`,
+    // Le dossier du thème résout template-style.sty ; styleDir reste en
+    // ressource-path (compatibilité : toute référence partagée).
+    `--resource-path=${jobDir}:${themeDir}:${env.styleDir}`,
   ];
   if (job.format === "html") {
     return [
@@ -564,10 +635,11 @@ function buildPandocArgs(job: RenderJob, env: WorkerEnv, jobDir: string, inputPa
     ...common,
     "-t",
     "latex",
-    // Template PDF (dépôt Erinnom/pdf-template, repris dans worker/style/) :
-    // charge template-style.sty (résolu via TEXINPUTS/--resource-path) ;
+    // Template PDF du thème sélectionné (registre worker/style/themes/ ;
+    // thème `default` = squelette Erinnom/pdf-template) : charge le
+    // template-style.sty du thème (résolu via TEXINPUTS/--resource-path) ;
     // --highlight-style=tango : jeu de couleurs documenté par le template.
-    `--template=${path.join(env.styleDir, "template.latex")}`,
+    `--template=${path.join(themeDir, "template.latex")}`,
     "--highlight-style=tango",
     "-o",
     path.join(jobDir, "output.tex"),
@@ -653,7 +725,10 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
   const resultsDir = opts.resultsDir ?? env.resultsDir;
   const jobDir = path.join(env.tmpDir, job.jobId);
   const inputPath = path.join(jobDir, "input.md");
-  const scrub = scrubPaths(env, jobDir);
+  // Registre de thèmes (§5/§6) : clé frontmatter `theme:` → dossier
+  // <styleDir>/themes/<slug>/ ; absente ou inconnue → `default`.
+  const themeDir = path.join(env.styleDir, THEMES_SUBDIR, resolveThemeSlug(job.markdown, env.styleDir));
+  const scrub = scrubPaths(env, jobDir, themeDir);
 
   const fail = (kind: ErrorKind, msg: string): RenderResult => ({
     jobId: job.jobId,
@@ -693,11 +768,15 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
      * résoudre/copier les logos référencés par le frontmatter (le filtre ne
      * dépend pas de l'environnement hérité du processus worker). */
     const tPandoc = performance.now();
-    const pandocRun = await runCaptured(env.pandocBin, buildPandocArgs(job, env, jobDir, inputPath), {
-      cwd: jobDir,
-      env: { UPLOADS_DIR: env.uploadsDir },
-      timeoutMs: remaining(),
-    });
+    const pandocRun = await runCaptured(
+      env.pandocBin,
+      buildPandocArgs(job, env, jobDir, inputPath, themeDir),
+      {
+        cwd: jobDir,
+        env: { UPLOADS_DIR: env.uploadsDir },
+        timeoutMs: remaining(),
+      },
+    );
     timings.pandoc = performance.now() - tPandoc;
     if (pandocRun.timedOut) {
       return fail("timeout", `pandoc : dépassement de ${job.limits.timeoutMs} ms`);
@@ -716,7 +795,7 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
       const texFile = path.join(jobDir, "output.tex");
       const eng = await engine.compile({
         jobDir,
-        styleDir: env.styleDir,
+        themeDir,
         texFile,
         maxPasses: LATEX_MAX_PASSES,
         timeoutMs: remaining(),
