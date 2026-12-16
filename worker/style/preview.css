@@ -1,25 +1,27 @@
 /*
- * preview.css — CSS d'aperçu HTML autonome, rendu « Notion » :
- * fond blanc aéré, typographie système soignée, admonitions douces,
- * panneaux de code arrondis, tableaux discrets, liens accentués.
+ * preview.css — CSS d'aperçu HTML autonome, direction « document imprimable »
+ * (choix utilisateur 2026-12-16) : corps serif lisible, titres noirs sobres,
+ * tableaux à règles fines pleines, admonitions discrètes — fidèle à l'esprit
+ * du PDF exporté (template Erinnom/pdf-template).
  * Injecté dans le <head> du HTML autonome par le pipeline (render.ts, -H).
  * Contraintes : aucun @import réseau (CSP de l'iframe : default-src 'none',
- * styles inline uniquement) ; classes contractuelles préservées
- * (.admonition.info|.warning|.danger|.tip, <table>, <math>, <code>, <img>).
+ * styles inline uniquement — les polices sont des piles système) ; classes
+ * contractuelles préservées (.admonition.info|.warning|.danger|.tip,
+ * <table>, <math>, <code>, <img>).
  */
 
 :root {
-  --nb-ink: #37352f;          /* texte principal (encre Notion) */
-  --nb-muted: #787774;        /* texte secondaire */
-  --nb-accent: #2383e2;       /* bleu d'accent (liens, listes) */
-  --nb-accent-dark: #0b6bcb;
-  --nb-rule: #e9e9e7;         /* filets discrets */
-  --nb-code-bg: #f7f6f3;      /* fond des blocs de code */
-  --nb-code-inline: #eb5757;  /* texte du code inline */
-  --nb-info: #0b6bcb;
-  --nb-warning: #b45f06;
-  --nb-danger: #d44c47;
-  --nb-tip: #0f7b3f;
+  --nb-ink: #1c1c1a;          /* texte principal (encre d'impression) */
+  --nb-muted: #5c5b57;        /* texte secondaire */
+  --nb-link: #0b4a8f;         /* liens : bleu sombre, sobre */
+  --nb-rule: #c9c8c2;         /* filets de tableau / séparateurs */
+  --nb-rule-soft: #e4e3de;    /* filets secondaires */
+  --nb-code-bg: #f4f3f0;      /* fond des blocs de code */
+  --nb-box-bg: #f6f5f2;       /* fond des encadrés (admonitions, citations) */
+  --nb-info: #34618c;
+  --nb-warning: #8a5a12;
+  --nb-danger: #9c3a35;
+  --nb-tip: #2f6b45;
 }
 
 html {
@@ -27,96 +29,98 @@ html {
 }
 
 body {
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial,
-    "Noto Sans", "Liberation Sans", sans-serif;
+  /* Pile serif système (aucune requête réseau : CSP default-src 'none'). */
+  font-family: Charter, "Bitstream Charter", "Sitka Text", Cambria,
+    "Source Serif Pro", Georgia, "Times New Roman", "Liberation Serif", serif;
   color: var(--nb-ink);
   background: #ffffff;
-  /* Pleine largeur de l'iframe d'aperçu : pas de contraint de largeur « page
-     livre », seulement des marges d'aération (exigence utilisateur
-     2026-12-16). */
+  /* Pleine largeur de l'iframe d'aperçu : marges de page raisonnable,
+     pas de contraint « livre » (exigence utilisateur 2026-12-16). */
   margin: 0;
-  padding: 1.25rem 1.75rem 3rem;
-  line-height: 1.65;
-  -webkit-font-smoothing: antialiased;
+  padding: 2rem 2.5rem 3.5rem;
+  line-height: 1.6;
 }
 
-/* Titres : hiérarchie sans-serif, gras, espacés — lecture Notion. */
+/* Titres : serif noir, hiérarchie par taille et graisse — sobre, imprimé. */
 h1, h2, h3, h4, h5, h6 {
   font-family: inherit;
-  color: var(--nb-ink);
+  color: #111110;
   font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
+  line-height: 1.25;
 }
-h1 { font-size: 1.875rem; margin: 2rem 0 0.6rem; }
-h2 { font-size: 1.5rem;   margin: 1.75rem 0 0.5rem; }
-h3 { font-size: 1.25rem;  margin: 1.5rem 0 0.4rem; }
-h4 { font-size: 1.1rem;   margin: 1.25rem 0 0.35rem; }
-h5, h6 { font-size: 1rem; margin: 1.1rem 0 0.3rem; }
+h1 { font-size: 1.7rem;  margin: 1.9rem 0 0.7rem; }
+h2 { font-size: 1.4rem;  margin: 1.6rem 0 0.55rem; }
+h3 { font-size: 1.2rem;  margin: 1.35rem 0 0.45rem; }
+h4 { font-size: 1.05rem; margin: 1.15rem 0 0.35rem; }
+h5, h6 { font-size: 1rem; margin: 1rem 0 0.3rem; }
 h1:first-child,
-h2:first-child { margin-top: 0.25rem; }
+h2:first-child { margin-top: 0.2rem; }
+/* Le titre de premier niveau d'un document imprimé porte un filet. */
+h1 { border-bottom: 1px solid var(--nb-rule); padding-bottom: 0.3rem; }
 
-p { margin: 0.6rem 0; }
+p { margin: 0.65rem 0; }
 
-/* Liens : accent souligné discret, survol plus foncé. */
+/* Liens : bleu sombre souligné — lecture imprimée, pas d'effet interactif. */
 a {
-  color: var(--nb-accent);
+  color: var(--nb-link);
   text-decoration: underline;
   text-underline-offset: 2px;
   text-decoration-thickness: 1px;
 }
-a:hover { color: var(--nb-accent-dark); }
+a:hover { color: #083a70; }
 
-/* Code */
+/* Code : monospace sur fond gris clair, cadre fin — pas d'arrondi marcado. */
 code, pre, kbd, samp {
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 code {
-  background: rgba(135, 131, 120, 0.15);
-  color: var(--nb-code-inline);
-  border-radius: 4px;
-  padding: 0.12em 0.35em;
-  font-size: 0.875em;
+  background: var(--nb-code-bg);
+  border: 1px solid var(--nb-rule-soft);
+  border-radius: 3px;
+  padding: 0.08em 0.3em;
+  font-size: 0.86em;
 }
 pre {
   background: var(--nb-code-bg);
-  border: 1px solid var(--nb-rule);
-  border-radius: 8px;
-  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--nb-rule-soft);
+  border-radius: 3px;
+  padding: 0.85rem 1rem;
   overflow-x: auto;
-  line-height: 1.55;
+  line-height: 1.5;
   margin: 1rem 0;
+  font-size: 0.86rem;
 }
 pre code {
   background: none;
+  border: none;
   color: inherit;
   padding: 0;
-  border-radius: 0;
-  font-size: 0.85rem;
+  font-size: inherit;
 }
 
-/* Tableaux : en-tête discret, zébration très légère, aucun cadre lourd. */
+/* Tableaux : règles fines PLEINES (cadre complet, filet double sous l'en-tête)
+   — un tableau imprimé se lit avec ses bordures, pas flottant. */
 table {
   border-collapse: collapse;
   width: 100%;
   margin: 1rem 0;
   font-size: 0.95rem;
+  border: 1px solid #6f6e69;
 }
 thead th {
-  border-bottom: 1px solid #d3d1cb;
-  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--nb-rule);
+  border-bottom: 2px solid #6f6e69;
+  background: #efeeea;
+  padding: 0.4rem 0.65rem;
   text-align: left;
-  font-weight: 600;
-  color: var(--nb-muted);
+  font-weight: 700;
+  color: #111110;
 }
 tbody td {
-  padding: 0.4rem 0.6rem;
-  border-bottom: 1px solid var(--nb-rule);
+  border: 1px solid var(--nb-rule);
+  padding: 0.4rem 0.65rem;
 }
-tbody tr:nth-child(even) { background: #fafaf9; }
-tbody tr:last-child td { border-bottom: none; }
 caption {
   caption-side: top;
   text-align: left;
@@ -125,48 +129,51 @@ caption {
   padding-bottom: 0.3rem;
 }
 
-/* Citations : filet gauche, texte atténué. */
+/* Citations : retrait imprimé, filet gauche, texte atténué. */
 blockquote {
   margin: 1rem 0;
   padding: 0.1rem 0 0.1rem 1em;
-  border-left: 3px solid #d3d1cb;
+  border-left: 3px solid var(--nb-rule);
   color: var(--nb-muted);
 }
+blockquote p { font-style: italic; }
 
 /* Admonitions : <div class="admonition info|warning|danger|tip">.
- * Fonds teintés doux, filet coloré à gauche, titre en petites capitales. */
+ * Encadrés DISCRETS : fond gris très légèrement teinté, filet coloré à gauche,
+ * titre en petites capitales — sobres, conformes à un document imprimé. */
 .admonition {
   border-left: 3px solid;
-  border-radius: 8px;
-  padding: 0.7rem 1rem;
+  border-radius: 3px;
+  padding: 0.65rem 0.9rem;
   margin: 1rem 0;
+  background: var(--nb-box-bg);
 }
 .admonition::before {
   display: block;
   font-weight: 700;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.2rem;
 }
-.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 8%, #fff); }
+.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 6%, #fff); }
 .admonition.info::before    { content: "Information"; color: var(--nb-info); }
-.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 8%, #fff); }
+.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 7%, #fff); }
 .admonition.warning::before { content: "Attention";   color: var(--nb-warning); }
-.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 8%, #fff); }
+.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 6%, #fff); }
 .admonition.danger::before  { content: "Danger";      color: var(--nb-danger); }
-.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 8%, #fff); }
+.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 6%, #fff); }
 .admonition.tip::before     { content: "Astuce";      color: var(--nb-tip); }
 
-/* Listes : puces et numéros teintés d'accent. */
+/* Listes : puces et numéros neutres (encre), retrait classique. */
 ul, ol { padding-left: 1.5rem; }
 li { margin: 0.25rem 0; }
 ul { list-style-type: disc; }
 ul ul { list-style-type: circle; }
 ul ul ul { list-style-type: square; }
-::marker { color: var(--nb-accent); }
+::marker { color: var(--nb-ink); }
 
-/* Séparateur horizontal : filet discret. */
+/* Séparateur horizontal : filet simple, discret. */
 hr {
   border: none;
   border-top: 1px solid var(--nb-rule);
@@ -176,14 +183,13 @@ hr {
 /* Math : rendu brut \( ... \) (pas de MathJax) — espacement aéré. */
 .math.display { margin: 0.8rem 0; }
 
-/* Images : pleine largeur contenue, coins arrondis. */
+/* Images : contenues, pas d'arrondi (document imprimé). */
 img {
   max-width: 100%;
   height: auto;
-  border-radius: 4px;
 }
 figure { margin: 1rem 0; }
 figcaption { color: var(--nb-muted); font-size: 0.85em; margin-top: 0.3rem; }
 
 /* Listes de tâches */
-input[type="checkbox"] { margin-right: 0.4em; accent-color: var(--nb-accent); }
+input[type="checkbox"] { margin-right: 0.4em; accent-color: var(--nb-ink); }
