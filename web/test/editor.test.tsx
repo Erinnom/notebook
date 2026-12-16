@@ -110,4 +110,24 @@ describe('MarkdownEditor', () => {
     expect(content?.getAttribute('contenteditable')).not.toBe('true');
     expect(getView().state.readOnly).toBe(true);
   });
+
+  it('applique la coloration Notion (titres, gras, code, panneau de bloc)', async () => {
+    const { bundle, container } = setup();
+    bundle.ytext.insert(
+      0,
+      '# Titre\n\n**gras** *emi* `code` [lien](https://x.y)\n\n> cite\n\n- item\n\n```js\nconst a = 1;\n```\n',
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.nb-md-h1')).toBeTruthy();
+      expect(container.querySelector('.nb-md-strong')).toBeTruthy();
+      expect(container.querySelector('.nb-md-emphasis')).toBeTruthy();
+      expect(container.querySelector('.nb-md-code')).toBeTruthy();
+      expect(container.querySelector('.nb-md-link')).toBeTruthy();
+      expect(container.querySelector('.nb-md-quote')).toBeTruthy();
+      expect(container.querySelector('.nb-md-list-marker')).toBeTruthy();
+      // Panneau de code : décoration de LIGNE pleine largeur (le fond des
+      // spans inline de coloration ne couvrirait que la largeur du texte).
+      expect(container.querySelector('.nb-md-fence-line')).toBeTruthy();
+    });
+  });
 });
