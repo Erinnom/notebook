@@ -25,7 +25,7 @@ import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '..
 import { resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -46,7 +46,10 @@ export function GuestPage() {
   const [resolution, setResolution] = useState<ShareResolution | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<CollabDoc | null>(null);
-  const [markdown, setMarkdown] = useState('');
+  /** Corps du document (Y.Text) — SANS frontmatter (paramètres dans la Y.Map). */
+  const [body, setBody] = useState('');
+  /** Paramètres (Y.Map `meta`, clé `yaml`, sans délimiteurs) — null si aucun. */
+  const [yaml, setYaml] = useState<string | null>(null);
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const [previewTab, setPreviewTab] = useState<'quick' | 'faithful'>('quick');
   const [yamlOpen, setYamlOpen] = useState(false);
@@ -107,17 +110,31 @@ export function GuestPage() {
     };
   }, [bundle, resolution, joined, pseudo, token, push]);
 
-  // ---- markdown = vue du Y.Text ----------------------------------------------
+  // ---- vue du document : corps (Y.Text) + paramètres (Y.Map « meta ») ------
+  // Même contrat que DocPage : le Y.Text ne porte plus que le CORPS, les
+  // paramètres vivent dans la Y.Map `meta` (clé `yaml`). Migration à la
+  // volée des documents hérités (bloc `---` en tête + meta vide), sans
+  // doublon si un pair ancien maintient un bloc (migrateFrontmatter).
   useEffect(() => {
     if (!bundle) return undefined;
-    const ytext = bundle.ytext;
-    const observer = (): void => setMarkdown(ytext.toString());
-    ytext.observe(observer);
-    setMarkdown(ytext.toString());
+    const { ytext, meta } = bundle;
+    const unobserveYaml = observeYaml(meta, setYaml);
+    const onYtext = (): void => {
+      migrateFrontmatter(ytext, meta);
+      setBody(ytext.toString());
+    };
+    ytext.observe(onYtext);
+    onYtext();
     return () => {
-      ytext.unobserve(observer);
+      ytext.unobserve(onYtext);
+      unobserveYaml();
     };
   }, [bundle]);
+
+  // ---- markdown envoyé au rendu : frontmatter COMPOSÉ en tête -------------
+  // Le sourceHash/dédup de useRender porte ce markdown composé : un
+  // changement de paramètre déclenche bien un re-rendu.
+  const renderedMarkdown = useMemo(() => composeMarkdown(yaml, body), [yaml, body]);
 
   // ---- adapter de rendu (invité) ----------------------------------------------
   const renderApi = useMemo<RenderApi>(
@@ -135,7 +152,7 @@ export function GuestPage() {
   );
 
   const render = useRender({
-    markdown,
+    markdown: renderedMarkdown,
     enabled: Boolean(resolution) && connection !== 'error' && joined,
     pseudo: pseudo || undefined,
     api: renderApi,
@@ -165,8 +182,10 @@ export function GuestPage() {
   const saveYaml = useCallback(
     (fields: FrontmatterFields): void => {
       if (!bundle) return;
-      const block = serializeFrontmatter(fields, bundle.ytext.toString());
-      applyFrontmatter(bundle.ytext, block);
+      // Sérialisation depuis le YAML interne courant (clés inconnues
+      // conservées), puis écriture atomique dans la Y.Map : le texte de
+      // l'éditeur n'est jamais touché. Le rendu recompose le bloc.
+      applyYaml(bundle.meta, serializeYaml(fields, readYaml(bundle.meta)));
       setYamlOpen(false);
       push('En-tête YAML enregistré.');
     },
@@ -295,7 +314,7 @@ export function GuestPage() {
         </div>
 
         {yamlOpen && bundle ? (
-          <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+          <YamlHeaderPanel yaml={yaml} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
         ) : null}
         {imageOpen && resolution ? (
           <ImageDialog

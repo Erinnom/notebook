@@ -8,6 +8,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -112,6 +113,57 @@ describe('GuestPage', () => {
     expect(content?.getAttribute('contenteditable')).toBe('true');
     expect(createCollabProvider).toHaveBeenCalledWith(
       expect.objectContaining({ pseudo: 'Bob', token: 'tok-xyz', documentId: 'doc-2' }),
+    );
+  });
+
+  it('paramètres hors du texte : le corps édité ne porte plus `---`, le rendu compose le frontmatter', async () => {
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      documentId: 'doc-3',
+      title: 'Doc paramétrable',
+      role: 'write',
+    });
+    const { container } = renderGuest('/s/tok-write');
+    await waitFor(() => expect(container.querySelector('#guest-pseudo')).toBeTruthy());
+    fireEvent.change(container.querySelector<HTMLInputElement>('#guest-pseudo')!, {
+      target: { value: 'Zoe' },
+    });
+    fireEvent.submit(container.querySelector('form')!);
+    await waitFor(() => expect(container.querySelector('.cm-content')).toBeTruthy());
+
+    // Corps saisi dans l'éditeur (chaîne Yjs réelle du bundle).
+    const view = EditorView.findFromDOM(container.querySelector('.cm-editor')!);
+    expect(view).not.toBeNull();
+    view!.dispatch({ changes: { from: 0, insert: '# Rapport Zoe\n\nContenu.\n' } });
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')?.textContent).toContain('Rapport Zoe'),
+    );
+
+    // Panneau « En-tête YAML » : titre + Appliquer.
+    fireEvent.click(screen.getByTestId('open-yaml-panel'));
+    const titre = document.getElementById('yaml-title') as HTMLInputElement;
+    fireEvent.change(titre, { target: { value: 'Rapport Zoe' } });
+    fireEvent.click(screen.getByTestId('yaml-apply'));
+
+    // Non-régression : le paramètre N'EST PAS écrit dans le texte de
+    // l'éditeur — le corps ne contient ni `title:`, ni délimiteur `---` en tête.
+    await waitFor(() => {
+      const editorText = container.querySelector('.cm-content')?.textContent ?? '';
+      expect(editorText).toContain('# Rapport Zoe');
+      expect(editorText).not.toContain('title:');
+      expect(editorText.trimStart().startsWith('---')).toBe(false);
+    });
+
+    // Le markdown envoyé au rendu COMPOSE le frontmatter en tête (le
+    // server/worker ne changent pas : ils reçoivent `---\n…\n---\n` + corps).
+    await waitFor(() =>
+      expect(api.guestStartRender).toHaveBeenCalledWith(
+        'tok-write',
+        expect.objectContaining({
+          format: 'html',
+          markdown: '---\ntitle: Rapport Zoe\n---\n# Rapport Zoe\n\nContenu.\n',
+        }),
+        expect.anything(),
+      ),
     );
   });
 

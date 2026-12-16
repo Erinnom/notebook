@@ -26,6 +26,14 @@ import * as Y from 'yjs';
 /** Nom de la clé Y.Text partagée (voir note contrat ci-dessus). */
 export const YTEXT_KEY = 'default';
 
+/**
+ * Nom de la Y.Map portant les PARAMÈTRES du document (frontmatter YAML,
+ * clé interne `yaml` — voir frontmatter.ts) : les paramètres vivent hors du
+ * texte de l'éditeur. Le Y.Doc entier étant persisté (`yjs_state`, D3), la
+ * map est répliquée et sauvegardée sans changement côté server.
+ */
+export const META_MAP_KEY = 'meta';
+
 /** Payload `user` du contrat d'awareness. */
 export interface AwarenessUser {
   pseudo: string;
@@ -38,6 +46,8 @@ export interface AwarenessUser {
 export interface CollabDoc {
   ydoc: Y.Doc;
   ytext: Y.Text;
+  /** Paramètres du document (frontmatter) — hors du texte de l'éditeur. */
+  meta: Y.Map<unknown>;
   awareness: Awareness;
   destroy(): void;
 }
@@ -45,10 +55,12 @@ export interface CollabDoc {
 export function createCollabDoc(): CollabDoc {
   const ydoc = new Y.Doc();
   const ytext = ydoc.getText(YTEXT_KEY);
+  const meta = ydoc.getMap(META_MAP_KEY);
   const awareness = new Awareness(ydoc);
   return {
     ydoc,
     ytext,
+    meta,
     awareness,
     destroy() {
       awareness.destroy();

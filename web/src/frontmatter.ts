@@ -1,18 +1,29 @@
 /**
- * Frontmatter YAML du document (bloc `---` initial du markdown).
+ * Frontmatter YAML du document — les PARAMÈTRES vivent hors du texte.
  *
  * Source des variables du template PDF (contrat render-job.md §6 : clés
  * consommées par `worker/filters/metadata.lua` + le template du thème ;
  * registre de thèmes `worker/style/themes/<slug>/`, clé `theme:`).
  *
  * Contrats de cette implémentation :
+ * - les paramètres sont stockés dans une Y.Map SÉPARÉE (`meta`, clé
+ *   `yaml`) : le bloc YAML interne SANS délimiteurs `---`. Le Y.Text de
+ *   l'éditeur ne porte plus que le CORPS (« je ne veux plus avoir les
+ *   paramètres du document dans le code, tout est géré dans le nouveau
+ *   volet ») ;
+ * - le markdown envoyé au rendu (aperçu rapide + fidèle) est COMPOSÉ :
+ *   `composeMarkdown` remet le bloc `---\n…\n---\n` en tête — le
+ *   server/worker ne changent pas, ils reçoivent toujours un markdown
+ *   comportant le frontmatter en tête ;
  * - le panneau « En-tête YAML » n'expose QUE des champs fixes (aucune clé
  *   libre : « seulement les champs à remplir, rien à rajouter ») ;
  * - les clés inconnues du bloc sont CONSERVÉES intactes au round-trip
  *   (lignes brutes conservées, commentaires joints à leur entrée) ;
  * - un champ vidé au moment de l'application retire la clé du YAML ;
- * - l'écriture passe par le Y.Text (même chaîne collaborative que l'éditeur)
- *   via `applyFrontmatter` — opération atomique en tête du document.
+ * - l'écriture passe par la Y.Map (`applyYaml`) — opération atomique sur
+ *   la map, jamais sur le texte de l'éditeur ;
+ * - les documents hérités (bloc `---` encore dans le Y.Text, meta vide)
+ *   sont migrés à l'ouverture (`migrateFrontmatter`, transaction unique).
  *
  * Parseur YAML volontairement minimal (scalaires + listes d'auteurs +
  * booléens) : le contrat n'impose qu'un sous-ensemble, et pandoc reparse le
@@ -20,6 +31,8 @@
  */
 
 import type * as Y from 'yjs';
+
+import { META_MAP_KEY } from './collab/ydoc';
 
 /* ------------------------------------------------------------------ */
 /* Registre de thèmes (miroir de worker/style/themes/, contrat §5/§6) */
@@ -101,6 +114,10 @@ interface FmEntry {
 
 export interface ParsedFrontmatter {
   hasBlock: boolean;
+  /** Offset juste après la ligne d'ouverture `---` (saut de ligne compris). */
+  openEnd: number;
+  /** Offset de début de la ligne fermante `---`. */
+  closeStart: number;
   /** Offset juste après la ligne fermante `---` (avant le saut de ligne suivant). */
   blockEnd: number;
   entries: FmEntry[];
@@ -109,7 +126,9 @@ export interface ParsedFrontmatter {
 }
 
 const BLOCK_START_RE = /^---[ \t]*\r?\n/;
-const BLOCK_END_LINE_RE = /^---[ \t]*$/;
+// `\r?` : lignes fermantes en CRLF (les lignes viennent d'un split('\n'),
+// donc une ligne CRLF se termine par `\r`).
+const BLOCK_END_LINE_RE = /^---[ \t]*\r?$/;
 const KEY_LINE_RE = /^([A-Za-z0-9_.-]+):(?:[ \t]|$)(.*)$/;
 const LIST_ITEM_RE = /^\s*-\s*(.*)$/;
 
@@ -118,7 +137,14 @@ const LIST_ITEM_RE = /^\s*-\s*(.*)$/;
  * Un `---` non fermé (ou en corps de document) n'est PAS un frontmatter.
  */
 export function parseFrontmatter(text: string): ParsedFrontmatter {
-  const empty: ParsedFrontmatter = { hasBlock: false, blockEnd: 0, entries: [], trailingComments: [] };
+  const empty: ParsedFrontmatter = {
+    hasBlock: false,
+    openEnd: 0,
+    closeStart: 0,
+    blockEnd: 0,
+    entries: [],
+    trailingComments: [],
+  };
   if (!BLOCK_START_RE.test(text)) return empty;
 
   // Découpe en lignes avec offsets de début.
@@ -139,6 +165,8 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
   }
   if (closeIndex === -1) return empty;
 
+  const openEnd = lines[1]!.start;
+  const closeStart = lines[closeIndex]!.start;
   const blockEnd = lines[closeIndex]!.start + lines[closeIndex]!.content.length;
 
   // Parse des entrées entre l'ouverture et la fermeture.
@@ -165,7 +193,7 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
   }
   trailingComments.push(...pendingComments);
 
-  return { hasBlock: true, blockEnd, entries, trailingComments };
+  return { hasBlock: true, openEnd, closeStart, blockEnd, entries, trailingComments };
 }
 
 /** Retire les guillemets YAML simples/doubles d'un scalaire. */
@@ -339,7 +367,7 @@ export function parseFields(markdown: string): FrontmatterFields {
 const YAML_RESERVED = new Set(['true', 'false', 'yes', 'no', 'on', 'off', 'null', '~']);
 
 /**
- *Quote un scalaire YAML : nu si sûri (et non réservé), sinon guillemets
+ * Quote un scalaire YAML : nu si sûr (et non réservé), sinon guillemets
  * simples (backslash littéral) ou doubles (échappements) si nécessaire.
  * `#RRGGBB` et `\today` sont ainsi automatiquement quotés.
  */
@@ -415,6 +443,9 @@ function fieldLines(key: string, value: unknown): string[] {
  * - les clés inconnues sont recopiées lignes brutes (commentaires joints) ;
  * - les champs connus absents du bloc sont ajoutés en ordre canonique ;
  * - `null` si plus rien à écrire (bloc supprimé).
+ *
+ * `currentMarkdown` est un markdown AVEC délimiteurs (le YAML interne de la
+ * Y.Map est passé par `wrapBlock` avant d'être donné à cette fonction).
  */
 export function serializeFrontmatter(fields: FrontmatterFields, currentMarkdown: string): string | null {
   const parsed = parseFrontmatter(currentMarkdown);
@@ -450,38 +481,176 @@ export function serializeFrontmatter(fields: FrontmatterFields, currentMarkdown:
   return `---\n${out.join('\n')}\n---`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Écriture dans le Y.Text (chaîne collaborative)                      */
+/**
+ * Entoure un YAML interne des délimiteurs (`---\n…\n---`) — le format que
+ * pandoc (et `serializeFrontmatter`) attend. `null` si le YAML est vide.
+ * Les lignes vides de bord sont retirées (normalisation idempotente).
+ */
+export function wrapBlock(yaml: string | null): string | null {
+  if (yaml === null) return null;
+  const inner = normalizeInner(yaml);
+  if (inner === '') return null;
+  return `---\n${inner}\n---`;
+}
 
 /**
- * Applique le bloc YAML au document Yjs — opération ATOMIQUE en tête (une
- * transaction Yjs : décalage concurrent avec la frappe géré par Yjs).
- *
- * - `block` construit (`---\n…\n---`) : remplace le bloc existant, ou le
- *   crée en tête si le document n'en a pas ;
- * - `null` : supprime le bloc et le saut de ligne qui le suit.
+ * Retire les délimiteurs d'un bloc `---\n…\n---` (retourne le YAML interne).
+ * Défensif : tout bloc non normalisé est retourné tel quel.
  */
-export function applyFrontmatter(ytext: Y.Text, block: string | null): void {
+export function unwrapBlock(block: string | null): string | null {
+  if (block === null) return null;
+  const firstNewline = block.indexOf('\n');
+  const lastNewline = block.lastIndexOf('\n');
+  if (firstNewline === -1 || lastNewline <= firstNewline) return block === '' ? null : block;
+  return block.slice(firstNewline + 1, lastNewline);
+}
+
+/**
+ * Normalise un YAML interne : fins de ligne CRLF → LF, puis retrait des
+ * lignes vides de bord. Utilisé par la migration et `wrapBlock` (le YAML
+ * stocké dans la Y.Map est toujours propre, sans `\r` ni bord vide).
+ */
+function normalizeInner(raw: string): string {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n').map((line) => line.replace(/\r$/, ''));
+  while (lines.length > 0 && lines[0]!.trim() === '') lines.shift();
+  while (lines.length > 0 && lines[lines.length - 1]!.trim() === '') lines.pop();
+  return lines.join('\n');
+}
+
+/**
+ * Sérialise les champs du panneau depuis le YAML interne courant (clé
+ * `yaml` de la Y.Map, sans délimiteurs) : mêmes règles que
+ * `serializeFrontmatter` (clés inconnues et commentaires conservés, ordre
+ * canonique pour les champs absents), retourne le NOUVEAU YAML interne ou
+ * `null` si plus rien à écrire (bloc supprimé).
+ */
+export function serializeYaml(fields: FrontmatterFields, currentYaml: string | null): string | null {
+  const block = serializeFrontmatter(fields, wrapBlock(currentYaml) ?? '');
+  return unwrapBlock(block);
+}
+
+/** Projette le YAML interne (sans délimiteurs) sur les champs du panneau. */
+export function parseFieldsFromYaml(yaml: string | null): FrontmatterFields {
+  return parseFields(wrapBlock(yaml) ?? '');
+}
+
+/* ------------------------------------------------------------------ */
+/* Composition du markdown envoyé au rendu                             */
+
+/**
+ * Compose le markdown envoyé au rendu (aperçu rapide + fidèle) : le bloc
+ * YAML recomposé en tête (`---\n…\n---\n`) si `yaml` non vide, sinon le
+ * corps seul. Le server/worker ne changent pas : ils reçoivent toujours un
+ * markdown COMPORTANT le frontmatter en tête.
+ *
+ * Le corps est donné tel quel (la migration retire le bloc hérité ET le
+ * saut de ligne qui le suivait ; un corps commençant par `\n` garde sa
+ * ligne blanche d'origine — sans effet pour pandoc).
+ */
+export function composeMarkdown(yaml: string | null, body: string): string {
+  const block = wrapBlock(yaml);
+  if (block === null) return body;
+  return `${block}\n${body}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Y.Map « meta » — lecture / écriture / observation                   */
+
+/** Clé interne de la Y.Map `meta` : le bloc YAML SANS délimiteurs. */
+export const YAML_META_KEY = 'yaml';
+
+/** Accède à la Y.Map des paramètres d'un Y.Doc (cf. `META_MAP_KEY`). */
+export function getMetaMap(ydoc: Y.Doc): Y.Map<unknown> {
+  return ydoc.getMap(META_MAP_KEY);
+}
+
+/**
+ * Lit le YAML interne stocké dans la Y.Map. `null` si absent ou vide
+ * (une clé `yaml` blanche équivaut à « aucun paramètre »).
+ */
+export function readYaml(ymap: Y.Map<unknown>): string | null {
+  const value = ymap.get(YAML_META_KEY);
+  if (typeof value !== 'string') return null;
+  return value.trim() === '' ? null : value;
+}
+
+/**
+ * Écrit le YAML interne dans la Y.Map — opération ATOMIQUE (transaction
+ * unique) : `null` ou vide supprime la clé. Le texte de l'éditeur n'est
+ * jamais touché (les paramètres vivent hors du document).
+ */
+export function applyYaml(ymap: Y.Map<unknown>, yaml: string | null): void {
+  const apply = (): void => {
+    if (yaml === null || yaml.trim() === '') ymap.delete(YAML_META_KEY);
+    else ymap.set(YAML_META_KEY, yaml);
+  };
+  // Transaction atomique ; Y.Map détachée (tests) : opération directe.
+  if (ymap.doc) ymap.doc.transact(apply);
+  else apply();
+}
+
+/**
+ * Observe la clé `yaml` de la Y.Map : `listener` est appelé à l'activation
+ * avec la valeur courante, puis à chaque changement (pair distant,
+ * migration…). Pas de notification si la valeur lue est inchangée.
+ * Retourne la fonction de désabonnement.
+ */
+export function observeYaml(ymap: Y.Map<unknown>, listener: (yaml: string | null) => void): () => void {
+  let last: string | null | undefined;
+  const emit = (): void => {
+    const next = readYaml(ymap);
+    if (next === last) return;
+    last = next;
+    listener(next);
+  };
+  const observer = (): void => emit();
+  ymap.observe(observer);
+  emit();
+  return () => ymap.unobserve(observer);
+}
+
+/**
+ * Migration ATOMIQUE d'un document hérité : si le Y.Text commence par un
+ * bloc `---` fermé non vide ET que la Y.Map est vide, le bloc interne est
+ * copié dans `meta["yaml"]` et le bloc (plus le saut de ligne qui le suit)
+ * est retiré du texte — le tout dans une transaction unique. Retourne
+ * `true` si une migration a eu lieu.
+ *
+ * Comportements sûrs, documentés et testés :
+ * - meta DÉJÀ remplie + bloc subsistant en tête (pair ancien, migration
+ *   partielle) : le bloc du texte est LAISSÉ tel quel — ni copié (pas de
+ *   doublon dans la map), ni retiré (on ne se bat pas avec un pair ancien
+ *   qui édite la tête du texte). Le rendu compose meta + corps : le bloc
+ *   résiduel s'affiche dans le corps jusqu'à suppression manuelle ;
+ * - bloc vide (seulement des lignes vides entre les délimiteurs, ex. deux
+ *   `---` décoratifs) : laissé dans le texte — rien à migrer, aucune perte
+ *   visuelle ;
+ * - appel répété (idempotence) : le second appel ne trouve plus de bloc →
+ *   `false`, état inchangé.
+ */
+export function migrateFrontmatter(ytext: Y.Text, ymap: Y.Map<unknown>): boolean {
   const current = ytext.toString();
   const parsed = parseFrontmatter(current);
+  if (!parsed.hasBlock) return false;
+  // Meta déjà remplie : ne pas doubler ni écraser (cf. commentaire ci-dessus).
+  if (readYaml(ymap) !== null) return false;
+  const inner = normalizeInner(current.slice(parsed.openEnd, parsed.closeStart));
+  if (inner === '') return false; // bloc vide : rien à migrer, on laisse le texte.
+
+  // Fin de la suppression : bloc + saut de ligne qui le suit (symétrique de
+  // l'ancien `applyFrontmatter` — sans lui, un corps orphelin en tête).
+  let end = parsed.blockEnd;
+  if (current.charAt(end) === '\n') end += 1;
+  else if (current.charAt(end) === '\r' && current.charAt(end + 1) === '\n') end += 2;
+
   const apply = (): void => {
-    if (parsed.hasBlock) {
-      let end = parsed.blockEnd;
-      if (block === null) {
-        // Suppression : emporter le saut de ligne suivant (sinon corps orphelin).
-        if (current.charAt(end) === '\n') end += 1;
-        else if (current.charAt(end) === '\r' && current.charAt(end + 1) === '\n') end += 2;
-        ytext.delete(0, end);
-        return;
-      }
-      ytext.delete(0, end);
-      ytext.insert(0, block);
-      return;
-    }
-    if (block !== null) ytext.insert(0, `${block}\n`);
+    ymap.set(YAML_META_KEY, inner);
+    ytext.delete(0, end);
   };
-  // Transaction atomique (décalage concurrent avec la frappe géré par Yjs) ;
-  // Y.Text détaché (tests) : opération directe.
+  // Transaction atomique (copie map + suppression texte dans la même
+  // transaction → un seul update sync/persisté) ; types détachés (tests) :
+  // opérations directes.
   if (ytext.doc) ytext.doc.transact(apply);
   else apply();
+  return true;
 }

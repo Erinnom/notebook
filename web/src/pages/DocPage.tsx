@@ -2,12 +2,15 @@
  * Page document : éditeur collaboratif + aperçus (rapide/fidèle).
  *
  * Cycle de vie (StrictMode-safe) :
- * - le bundle Yjs (ydoc/ytext/awareness) est créé dans un effet et détruit au
- *   démontage ;
+ * - le bundle Yjs (ydoc/ytext/meta/awareness) est créé dans un effet et
+ *   détruit au démontage ;
  * - le provider Hocuspocus est créé après le bundle (auth par cookie de
  *   session, voir collab/provider.ts) ;
- * - le markdown affiché/rendu est lu depuis le Y.Text (observateur), source de
- *   vérité unique — l'éditeur n'est qu'une vue.
+ * - le markdown affiché/rendu est lu depuis le Y.Text (corps) + la Y.Map
+ *   `meta` (paramètres), source de vérité unique — l'éditeur n'est qu'une
+ *   vue. Les paramètres vivent HORS du texte : le markdown envoyé au rendu
+ *   est composé (`composeMarkdown`) et les documents hérités portant
+ *   encore un bloc `---` en tête sont migrés (`migrateFrontmatter`).
  *
  * Lecture seule : défensive (`ownerId !== user.id`) — le server renvoie déjà
  * 404 sur GET pour un non-propriétaire ; le vrai garde-fou est côté WS.
@@ -27,7 +30,7 @@ import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '..
 import { exportPdfPath, resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyFrontmatter, serializeFrontmatter, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -55,7 +58,10 @@ export function DocPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [titleError, setTitleError] = useState<string | null>(null);
-  const [markdown, setMarkdown] = useState('');
+  /** Corps du document (Y.Text) — SANS frontmatter (les paramètres sont ailleurs). */
+  const [body, setBody] = useState('');
+  /** Paramètres (Y.Map `meta`, clé `yaml`, sans délimiteurs) — null si aucun. */
+  const [yaml, setYaml] = useState<string | null>(null);
   const [bundle, setBundle] = useState<CollabDoc | null>(null);
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -147,17 +153,32 @@ export function DocPage() {
     };
   }, [bundle, id, user, navigate]);
 
-  // ---- markdown = vue du Y.Text (source de vérité) ------------------------
+  // ---- vue du document : corps (Y.Text) + paramètres (Y.Map « meta ») -----
+  // Le Y.Text ne porte plus que le CORPS : les paramètres vivent dans la
+  // Y.Map `meta` (clé `yaml`). Migration à la volée des documents hérités
+  // (bloc `---` en tête + meta vide) : transaction unique, idempotente, et
+  // sans doublon si un pair ancien maintient un bloc pendant que la map est
+  // déjà remplie (migrateFrontmatter documente le comportement).
   useEffect(() => {
     if (!bundle) return undefined;
-    const ytext = bundle.ytext;
-    const observer = (): void => setMarkdown(ytext.toString());
-    ytext.observe(observer);
-    setMarkdown(ytext.toString());
+    const { ytext, meta } = bundle;
+    const unobserveYaml = observeYaml(meta, setYaml);
+    const onYtext = (): void => {
+      migrateFrontmatter(ytext, meta);
+      setBody(ytext.toString());
+    };
+    ytext.observe(onYtext);
+    onYtext();
     return () => {
-      ytext.unobserve(observer);
+      ytext.unobserve(onYtext);
+      unobserveYaml();
     };
   }, [bundle]);
+
+  // ---- markdown envoyé au rendu : frontmatter COMPOSÉ en tête -------------
+  // Le sourceHash/dédup de useRender porte ce markdown composé : un
+  // changement de paramètre déclenche bien un re-rendu.
+  const renderedMarkdown = useMemo(() => composeMarkdown(yaml, body), [yaml, body]);
 
   // ---- lecture seule (défensive) ------------------------------------------
   const readOnly = Boolean(doc?.ownerId && user && doc.ownerId !== user.id);
@@ -179,7 +200,7 @@ export function DocPage() {
   );
 
   const render = useRender({
-    markdown,
+    markdown: renderedMarkdown,
     enabled: Boolean(doc) && connection !== 'error',
     api: renderApi,
   });
@@ -243,10 +264,10 @@ export function DocPage() {
   const saveYaml = useCallback(
     (fields: FrontmatterFields): void => {
       if (!bundle) return;
-      // Sérialisation depuis l'état courant du Y.Text (clés inconnues
-      // conservées), puis écriture atomique en tête du document.
-      const block = serializeFrontmatter(fields, bundle.ytext.toString());
-      applyFrontmatter(bundle.ytext, block);
+      // Sérialisation depuis le YAML interne courant (clés inconnues
+      // conservées), puis écriture atomique dans la Y.Map : le texte de
+      // l'éditeur n'est jamais touché. Le rendu recompose le bloc.
+      applyYaml(bundle.meta, serializeYaml(fields, readYaml(bundle.meta)));
       setYamlOpen(false);
       push('En-tête YAML enregistré.');
     },
@@ -377,7 +398,7 @@ export function DocPage() {
       </div>
 
       {yamlOpen && bundle ? (
-        <YamlHeaderPanel markdown={markdown} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
+        <YamlHeaderPanel yaml={yaml} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
       ) : null}
       {imageOpen && doc ? (
         <ImageDialog

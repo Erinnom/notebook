@@ -8,43 +8,48 @@
  * absentes du panneau sont conservées à l'application (frontmatter.ts).
  *
  * Overlay fixed : aucun reflow du layout verrouillé sur le viewport
- * (`.nb-page--doc`). L'appli écrit via la chaîne Yjs de l'éditeur
- * (`applyFrontmatter`, opération atomique en tête du document).
+ * (`.nb-page--doc`). Les paramètres vivent dans la Y.Map `meta` (clé
+ * `yaml`, sans délimiteurs) — JAMAIS dans le texte de l'éditeur : la
+ * sauvegarde passe par `applyYaml` (opération atomique sur la map), le
+ * rendu recompose le bloc au départ (`composeMarkdown`).
  */
 
 import { useEffect, useState, type ChangeEvent } from 'react';
 
 import {
-  parseFields,
+  parseFieldsFromYaml,
   THEME_SLUGS,
   type FrontmatterFields,
 } from '../frontmatter';
 import { Button, Field } from './ui';
 
 export interface YamlHeaderPanelProps {
-  /** Markdown courant (vue du Y.Text) — reflète l'état du document. */
-  markdown: string;
+  /**
+   * YAML interne courant (Y.Map `meta`, clé `yaml`, SANS délimiteurs) —
+   * `null` si aucun paramètre. Reflète l'état partagé du document.
+   */
+  yaml: string | null;
   onClose: () => void;
-  /** Application des champs (le parent sérialise + écrit dans le Y.Text). */
+  /** Application des champs (le parent sérialise + écrit dans la Y.Map). */
   onSave: (fields: FrontmatterFields) => void;
 }
 
-export function YamlHeaderPanel({ markdown, onClose, onSave }: YamlHeaderPanelProps) {
-  const [draft, setDraft] = useState<FrontmatterFields>(() => parseFields(markdown));
+export function YamlHeaderPanel({ yaml, onClose, onSave }: YamlHeaderPanelProps) {
+  const [draft, setDraft] = useState<FrontmatterFields>(() => parseFieldsFromYaml(yaml));
   const [dirty, setDirty] = useState(false);
 
   // Ouverture : le draft repart de l'état courant du document.
   useEffect(() => {
-    setDraft(parseFields(markdown));
+    setDraft(parseFieldsFromYaml(yaml));
     setDirty(false);
-    // Volontairement à l'ouverture seulement (lint: markdown lu à l'init).
+    // Volontairement à l'ouverture seulement (lint: yaml lu à l'init).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Le frontmatter change ailleurs (pair distant) : resynchroniser si non modifié.
+  // Les paramètres changent ailleurs (pair distant, migration) : resynchroniser si non modifié.
   useEffect(() => {
-    if (!dirty) setDraft(parseFields(markdown));
-  }, [markdown, dirty]);
+    if (!dirty) setDraft(parseFieldsFromYaml(yaml));
+  }, [yaml, dirty]);
 
   // Échap : fermeture.
   useEffect(() => {
