@@ -53,9 +53,12 @@ export function ErrorNotice({ message, kind = 'error' }: ErrorNoticeProps) {
 }
 
 export function Spinner({ label = 'Chargement' }: { label?: string }) {
+  // Le label vit À CÔTÉ de l'anneau : dans la boîte de l'anneau (1rem),
+  // il tournait avec lui (bug « le texte tourne aussi »).
   return (
-    <span className="nb-spinner" role="status" aria-label={label}>
-      {label}
+    <span className="nb-spinner-wrap" role="status" aria-label={label}>
+      <span className="nb-spinner" aria-hidden="true" />
+      <span className="nb-muted">{label}</span>
     </span>
   );
 }

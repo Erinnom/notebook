@@ -95,6 +95,18 @@ h2 {
   padding-top: 10vh;
 }
 
+/* Page document : pleine largeur, verrouillée sur le viewport — les blocs
+   d'écriture et d'aperçu exploitent toute la fenêtre et chaque bloc scrolle
+   en interne ; la page, elle, ne scrolle pas (exigence utilisateur). */
+.nb-page--doc {
+  max-width: none;
+  padding: 0.75rem;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .nb-card {
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
@@ -258,8 +270,15 @@ h2 {
   font: inherit;
 }
 
+.nb-spinner-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .nb-spinner {
   display: inline-block;
+  flex: none;
   width: 1rem;
   height: 1rem;
   border: 2px solid var(--nb-border-strong);
@@ -307,8 +326,10 @@ h2 {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.75rem;
   align-items: stretch;
-  height: calc(100vh - 130px);
-  min-height: 420px;
+  /* La page document est un flex column verrouillé sur le viewport :
+     la grille remplit l'espace restant, chaque bloc scrolle en interne. */
+  flex: 1;
+  min-height: 0;
 }
 
 .nb-pane {
@@ -491,6 +512,11 @@ h2 {
 /* ------------------------------------------------------------- responsive */
 
 @media (max-width: 900px) {
+  .nb-page--doc {
+    height: auto;
+    overflow: visible;
+  }
+
   .nb-doc-layout {
     grid-template-columns: minmax(0, 1fr);
     height: auto;

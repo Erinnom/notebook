@@ -238,8 +238,8 @@ export function DocPage() {
   }
 
   return (
-    <main className="nb-page" style={{ maxWidth: '1280px' }}>
-      <div className="nb-row" style={{ marginBottom: '0.75rem' }}>
+    <main className="nb-page nb-page--doc">
+      <div className="nb-row" style={{ marginBottom: '0.5rem' }}>
         <input
           className="nb-doc-title"
           aria-label="Titre du document"
