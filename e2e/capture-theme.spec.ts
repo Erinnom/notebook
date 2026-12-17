@@ -29,10 +29,9 @@ test('captures : dashboard + page document en thème sombre', async ({ browser }
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.screenshot({ path: 'test-results/theme-1-dashboard-sombre.png' });
 
-  // b) Page document en thème sombre : projet par défaut → nouveau document.
+  // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
+  // projet vide → « Sans titre » créé dans le projet puis ouvert).
   await page.locator('[data-testid="project-list"] a').first().click();
-  await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Nouveau document' }).click();
   await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
   await expect(page.locator('.nb-editor-host')).toHaveAttribute('data-editor-theme', 'dark');

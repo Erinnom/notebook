@@ -8,9 +8,12 @@
  * Étapes :
  *  a) Alice s'inscrit via l'UI (valide la convention CSRF double-submit :
  *     première mutation éventuellement 403 → retry unique côté client) ;
- *  b) création d'un document → l'éditeur s'ouvre et se connecte ;
- *  c) partage écriture → invité dans un second contexte → édition conjointe,
- *     convergence Yjs + awareness (compteur de pairs) ;
+ *  b) clic sur le projet → REDIRECTION directe vers l'éditeur (décision D17 :
+ *     projet vide → « Sans titre » créé et ouvert) ;
+ *  c) partage écriture du PROJET → invité dans un second contexte → édition
+ *     conjointe, convergence Yjs + awareness (compteur de pairs) ;
+ *  c-bis) nouveau document créé → visible par l'invité SANS re-authentification
+ *     (arborescence du projet, bascule même jeton — décision D17) ;
  *  d) aperçu HTML : frappe → aperçu mis à jour, mesure du temps ressenti
  *     médian sur N=5 (cible perçue 300 ms, debounce 250 ms inclus) ;
  *  e) partage lecture seule → l'éditeur invité est en lecture seule ;
@@ -36,6 +39,8 @@ const MARKDOWN_10P = readFileSync(FIXTURE_10P, 'utf8');
 const state: {
   aliceContext?: BrowserContext;
   docId?: string;
+  projectId?: string;
+  secondDocId?: string;
   writeToken?: string;
   readToken?: string;
   exportMs?: number;
@@ -97,15 +102,17 @@ test.describe('parcours utilisateur complet', () => {
     await expect(page.getByRole('heading', { name: 'Mes Projets' })).toBeVisible();
   });
 
-  test('b) création d\'un document → l\'éditeur s\'ouvre', async () => {
+  test('b) clic sur le projet → éditeur direct (D17), document créé et connecté', async () => {
     const page = await state.aliceContext!.newPage();
-    // « Mes Projets » → ouverture du projet par défaut → « Nouveau document ».
+    // « Mes Projets » → clic sur le projet → REDIRECTION directe vers
+    // l'éditeur : projet vide → « Sans titre » créé DANS le projet (D17).
     await page.goto('/dashboard');
     await page.locator('[data-testid="project-list"] a').first().click();
-    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Nouveau document' }).click();
     await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     state.docId = new URL(page.url()).pathname.split('/').pop()!;
+    const probe = await page.request.get(`/api/documents/${state.docId}`);
+    expect(probe.status()).toBe(200);
+    state.projectId = ((await probe.json()) as { projectId: string }).projectId;
 
     await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
     await expect(page.locator('.nb-editor-host')).toBeVisible();
@@ -158,6 +165,54 @@ test.describe('parcours utilisateur complet', () => {
     await expect(guestPreview.locator('body')).toContainText('LIGNE-ALICE convergence.', { timeout: 30_000 });
     await typeInEditor(guestPage, '\nLIGNE-BOB convergence.');
     await expect(alicePreview.locator('body')).toContainText('LIGNE-BOB convergence.', { timeout: 30_000 });
+
+    await guestPage.close();
+    await guestContext.close();
+    await alicePage.close();
+  });
+
+  test('c-bis) nouveau document → visible par l\'invité sans re-auth (D17)', async () => {
+    const alicePage = await state.aliceContext!.newPage();
+    await openDoc(alicePage, state.docId!);
+
+    // Alice crée un SECOND document dans le même projet (bouton de la page
+    // document — l'étape « Mes documents » ayant disparu, D17).
+    await alicePage.getByTestId('new-document').click();
+    // ATTENTION : l'URL est DÉJÀ /doc/<docId> avant le clic (page ouverte en
+    // tête) — `toHaveURL(/\/doc\/…/)` passerait immédiatement avec l'ANCIEN id.
+    // On attend donc un id DIFFÉRENT, puis on le capture.
+    await expect
+      .poll(() => new URL(alicePage.url()).pathname.split('/').pop(), { timeout: 30_000 })
+      .not.toBe(state.docId);
+    state.secondDocId = new URL(alicePage.url()).pathname.split('/').pop()!;
+    await typeInEditor(alicePage, '# Second document\n\nContenu du second document.\n');
+
+    // L'invité rejoint avec le MÊME jeton de partage (créé au projet en c).
+    const guestContext = await state.aliceContext!.browser()!.newContext();
+    const guestPage = await guestContext.newPage();
+    await guestPage.goto(`/s/${state.writeToken}`);
+    await guestPage.fill('#guest-pseudo', 'Bob D17');
+    await guestPage.getByRole('button', { name: 'Rejoindre' }).click();
+    await expect(guestPage.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
+
+    // Le document ouvert par défaut est le PLUS RÉCEMMENT modifié : le second.
+    await expect(guestPage.locator('.nb-editor-host .cm-content')).toContainText(
+      'Contenu du second document.',
+      { timeout: 15_000 },
+    );
+
+    // L'arborescence liste LES DEUX documents ; bascule sans re-authentification.
+    await expect(guestPage.getByTestId('tree-sidebar')).toBeVisible({ timeout: 15_000 });
+    await guestPage.getByTestId(`tree-doc-${state.docId}`).click();
+    await expect(guestPage.locator('.nb-editor-host .cm-content')).toContainText(
+      'Premier contenu initial.',
+      { timeout: 15_000 },
+    );
+    await guestPage.getByTestId(`tree-doc-${state.secondDocId}`).click();
+    await expect(guestPage.locator('.nb-editor-host .cm-content')).toContainText(
+      'Contenu du second document.',
+      { timeout: 15_000 },
+    );
 
     await guestPage.close();
     await guestContext.close();
@@ -254,8 +309,8 @@ test.describe('parcours utilisateur complet', () => {
     await guestPage.getByRole('button', { name: 'Rejoindre' }).click();
     await expect(guestPage.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
 
-    // Alice révoque depuis la page de gestion.
-    await alicePage.goto(`/share/${state.docId}`);
+    // Alice révoque depuis la page de gestion (partages DU PROJET — D17).
+    await alicePage.goto(`/share/${state.projectId}`);
     const writeItem = alicePage.locator('.nb-share-item', { hasText: 'Lecture + écriture' }).first();
     await expect(writeItem).toBeVisible();
     await writeItem.getByRole('button', { name: 'Révoquer' }).click();
@@ -282,12 +337,12 @@ test.describe('parcours utilisateur complet', () => {
     const page = await state.aliceContext!.newPage();
 
     // Nouveau document contenant la fixture 10 pages (pasted via le presse-papier) :
-    // « Mes Projets » → projet par défaut → « Nouveau document ».
+    // « Mes Projets » → clic projet → éditeur direct (D17) → « Nouveau document ».
     await page.goto('/dashboard');
     await page.locator('[data-testid="project-list"] a').first().click();
-    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Nouveau document' }).click();
-    await expect(page).toHaveURL(/\/doc\//, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+    await page.getByTestId('new-document').click();
+    await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     const docId = new URL(page.url()).pathname.split('/').pop()!;
     await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
 

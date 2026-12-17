@@ -38,11 +38,10 @@ test('captures : éditeur sans frontmatter + aperçu imprimé', async ({ browser
   await page.getByRole('button', { name: 'Créer le compte' }).click();
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
-  // « Mes Projets » → projet par défaut → « Nouveau document ».
+  // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
+  // projet vide → « Sans titre » créé dans le projet puis ouvert).
   await page.locator('[data-testid="project-list"] a').first().click();
-  await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Nouveau document' }).click();
-  await expect(page).toHaveURL(/\/doc\//, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
 
   // b) Corps saisi dans l'éditeur (avec un tableau pour le style imprimé).

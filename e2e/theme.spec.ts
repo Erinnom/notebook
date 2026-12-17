@@ -55,10 +55,9 @@ test.describe('thème clair / sombre', () => {
   test('page document : la bascule est disponible et l\'éditeur suit le thème', async ({ page }) => {
     await register(page, 'doc');
 
-    // Création d'un document : « Mes Projets » → projet par défaut → nouveau.
+    // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
+    // projet vide → « Sans titre » créé dans le projet puis ouvert).
     await page.locator('[data-testid="project-list"] a').first().click();
-    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Nouveau document' }).click();
     await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
 
