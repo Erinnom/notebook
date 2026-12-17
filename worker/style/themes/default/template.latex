@@ -105,12 +105,9 @@ $if(numbersections)$
 $else$
 \setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 $endif$
-$if(toc-title)$
-\renewcommand*\contentsname{$toc-title$}
-$endif$
-$if(abstract-title)$
-\renewcommand{\abstractname}{$abstract-title$}
-$endif$
+% NB : \contentsname et \abstractname sont redéfinis par babel-french à
+% l'ouverture du document — la renewal du frontmatter est replacée APRÈS le
+% chargement de babel et différée par \AtBeginDocument (sinon babel gagne).
 $if(csl-refs)$
 \newlength{\cslhangindent}
 \setlength{\cslhangindent}{1.5em}
@@ -154,6 +151,15 @@ $endfor$
 % get rid of language-specific shorthands (see #6817):
 \let\LanguageShortHands\languageshorthands
 \def\languageshorthands#1{}
+$endif$
+% Renouvellements post-babel : différés par \AtBeginDocument pour s'appliquer
+% APRÈS les captions de babel-french (qui redéfinit \contentsname et
+% \abstractname à l'ouverture du document).
+$if(toc-title)$
+\AtBeginDocument{\renewcommand*\contentsname{$toc-title$}}
+$endif$
+$if(abstract-title)$
+\AtBeginDocument{\renewcommand{\abstractname}{$abstract-title$}}
 $endif$
 $for(header-includes)$
 $header-includes$
