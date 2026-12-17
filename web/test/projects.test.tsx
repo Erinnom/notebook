@@ -1,9 +1,10 @@
 /**
- * Tests « Mes Projets » (/dashboard) et vue projet (/projects/:id) — couche
- * projets (décision D16) : listing (nom, compte de documents, date),
- * création, renommage en ligne, suppression (avec confirmation — les
- * documents sont conservés côté server), liste des documents DU PROJET et
- * création « Nouveau document » DANS le projet (projectId explicite).
+ * Tests « Mes Projets » (/dashboard) et redirection projet (/projects/:id) —
+ * couche projets (décisions D16 + D17) : listing (nom, compte de documents,
+ * date), création, renommage en ligne, suppression (avec confirmation — les
+ * documents sont conservés côté server), et REDIRECTION directe vers un
+ * éditeur : `/projects/:id` → `/doc/<dernier>` (projet vide → création
+ * « Sans titre » dans le projet).
  *
  * API mockée, MemoryRouter — même pattern que tree-sidebar.test.tsx.
  */
@@ -25,7 +26,8 @@ vi.mock('../src/api', () => ({
 }));
 
 import { api } from '../src/api';
-import { ProjectPage } from '../src/pages/ProjectPage';
+import { ApiError } from '../src/api/client';
+import { ProjectRedirectPage } from '../src/pages/ProjectRedirect';
 import { ProjectsPage } from '../src/pages/ProjectsPage';
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
@@ -60,7 +62,7 @@ function renderProject(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/projects/:id" element={<ProjectPage />} />
+        <Route path="/projects/:id" element={<ProjectRedirectPage />} />
         <Route path="/doc/:id" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
@@ -156,46 +158,50 @@ describe('ProjectsPage (« Mes Projets »)', () => {
   });
 });
 
-describe('ProjectPage (vue projet)', () => {
-  it('liste les documents DU PROJET (filtre projectId) et crée dans ce projet', async () => {
-    vi.mocked(api.listProjects).mockResolvedValue({ items: [OTHER_PROJECT] });
+describe('ProjectRedirectPage (/projects/:id → éditeur direct, D17)', () => {
+  it('projet non vide : redirection vers /doc/<dernier> (tri server)', async () => {
     vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC] });
-    vi.mocked(api.createDocument).mockResolvedValue({ id: 'doc-neuf', title: 'Sans titre', updatedAt: '2026-12-16T12:00:00.000Z' });
     renderProject(`/projects/${OTHER_PROJECT_ID}`);
 
-    await waitFor(() => expect(screen.getByTestId('project-title').textContent).toBe('Alpha'));
-    // Le listing est filtré par le projet (aucun écrasement inter-projets).
+    // Listing filtré par le projet, limite 1 (le plus récemment modifié).
     await waitFor(() =>
-      expect(api.listDocuments).toHaveBeenCalledWith({ projectId: OTHER_PROJECT_ID, limit: 100 }),
+      expect(api.listDocuments).toHaveBeenCalledWith(
+        { projectId: OTHER_PROJECT_ID, limit: 1 },
+        expect.anything(),
+      ),
     );
-    await waitFor(() => expect(screen.getByText('Rapport alpha')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe(`/doc/${DOC.id}`));
+    // Aucune création : le projet a déjà un document.
+    expect(api.createDocument).not.toHaveBeenCalled();
+  });
 
-    // « Nouveau document » : création DANS ce projet puis navigation.
-    fireEvent.click(screen.getByRole('button', { name: 'Nouveau document' }));
+  it('projet vide : création « Sans titre » DANS le projet puis ouverture', async () => {
+    vi.mocked(api.listDocuments).mockResolvedValue({ items: [] });
+    vi.mocked(api.createDocument).mockResolvedValue({
+      id: 'doc-neuf',
+      title: 'Sans titre',
+      updatedAt: '2026-12-16T12:00:00.000Z',
+    });
+    renderProject(`/projects/${OTHER_PROJECT_ID}`);
+
     await waitFor(() =>
-      expect(api.createDocument).toHaveBeenCalledWith({ title: 'Sans titre', projectId: OTHER_PROJECT_ID }),
+      expect(api.createDocument).toHaveBeenCalledWith(
+        { title: 'Sans titre', projectId: OTHER_PROJECT_ID },
+        expect.anything(),
+      ),
     );
     await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe('/doc/doc-neuf'));
   });
 
-  it('corbeille : confirmation puis DELETE du document', async () => {
-    stubConfirm(true);
-    vi.mocked(api.listProjects).mockResolvedValue({ items: [OTHER_PROJECT] });
-    vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC] });
-    vi.mocked(api.deleteDocument).mockResolvedValue(undefined);
-    renderProject(`/projects/${OTHER_PROJECT_ID}`);
-
-    await waitFor(() => expect(screen.getByText('Rapport alpha')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Corbeille' }));
-
-    await waitFor(() => expect(api.deleteDocument).toHaveBeenCalledWith(DOC.id));
-  });
-
   it('projet introuvable (ou d\'autrui) : message + retour à mes projets', async () => {
-    vi.mocked(api.listProjects).mockResolvedValue({ items: [PROJECT] });
+    vi.mocked(api.listDocuments).mockResolvedValue({ items: [] });
+    vi.mocked(api.createDocument).mockRejectedValue(
+      new ApiError(404, 'not_found', 'Projet introuvable'),
+    );
     renderProject('/projects/inexistant');
 
-    await waitFor(() => expect(screen.getByText('Projet introuvable.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('project-redirect-error')).toBeTruthy());
+    expect(screen.getByText('Projet introuvable')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Retour à mes projets' }).getAttribute('href')).toBe('/dashboard');
   });
 });

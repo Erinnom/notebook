@@ -12,7 +12,10 @@
  * - Section « Documents » (utilisateurs authentifiés seulement) : première
  *   page de `listDocuments` FILTRÉE par le projet du document ouvert
  *   (`projectId`, décision D16 — aucun écrasement inter-projets) ; clic =
- *   navigation, document courant surligné.
+ *   navigation, document courant surligné. L'INVITÉ (décision D17) ne peut
+ *   pas appeler `listDocuments` (pas de session) : la page guest fournit la
+ *   liste du projet via `externalDocuments` (résolution `/api/s/{token}`) et
+ *   la bascule de document via `onSelectDocument` (pas de navigation).
  * - Section « Images » : `listDocumentAssets` (openapi listDocumentAssets) ;
  *   vignette via fetch (mécanisme `fetchAssetImage` — jeton pour l'invité) ;
  *   clic = insertion `![nom](asset:<id>)` au curseur si le partage/la session
@@ -103,6 +106,15 @@ export interface TreeSidebarProps {
   projectId?: string | null;
   /** Jeton de partage (invité) — listing des images + vignettes. */
   shareToken?: string;
+  /**
+   * Liste de documents FOURNIE par la page (invité — décision D17 : la
+   * résolution `/api/s/{token}` porte tout le projet). Quand elle est
+   * définie, la section « Documents » l'affiche SANS appel `listDocuments`
+   * (l'invité n'a pas de session) et le clic passe par `onSelectDocument`.
+   */
+  externalDocuments?: DocumentMeta[] | null;
+  /** Bascule de document fournie par la page (invité) ; sinon navigation. */
+  onSelectDocument?: (documentId: string) => void;
   /** Insertion autorisée (propriétaire ou partage écriture) ; sinon clic = copie. */
   canInsert: boolean;
   onInsert: (markdown: string) => void;
@@ -117,6 +129,8 @@ export function TreeSidebar({
   showDocuments,
   projectId,
   shareToken,
+  externalDocuments,
+  onSelectDocument,
   canInsert,
   onInsert,
   refreshToken = 0,
@@ -130,9 +144,10 @@ export function TreeSidebar({
   // ---- liste des documents (première page, utilisateurs seulement) --------
   // Filtre par projet (D16) : seuls les documents du projet du document
   // ouvert sont listés ; `projectId` null (document hérité non rattaché) →
-  // listing sans filtre (comportement antérieur).
+  // listing sans filtre (comportement antérieur). L'invité (D17) fournit
+  // `externalDocuments` : aucun appel REST ici.
   useEffect(() => {
-    if (!showDocuments) return undefined;
+    if (!showDocuments || externalDocuments !== undefined) return undefined;
     const controller = new AbortController();
     void api
       .listDocuments(projectId ? { projectId } : {}, controller.signal)
@@ -144,7 +159,17 @@ export function TreeSidebar({
         if (!controller.signal.aborted) setDocuments([]);
       });
     return () => controller.abort();
-  }, [showDocuments, projectId]);
+  }, [showDocuments, projectId, externalDocuments]);
+
+  const documentList = externalDocuments !== undefined ? externalDocuments : documents;
+
+  const handleDocumentClick = useCallback(
+    (target: DocumentMeta): void => {
+      if (onSelectDocument) onSelectDocument(target.id);
+      else navigate(`/doc/${target.id}`);
+    },
+    [onSelectDocument, navigate],
+  );
 
   // ---- liste des images du document ouvert --------------------------------
   // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion
@@ -189,16 +214,16 @@ export function TreeSidebar({
         <strong>Projet</strong>
       </div>
       <div className="nb-tree-children">
-        {showDocuments ? (
+        {showDocuments || externalDocuments !== undefined ? (
           <section className="nb-tree-section" aria-label="Documents">
             <h3>Documents</h3>
             <ul className="nb-tree-list" data-testid="tree-documents">
-              {documents === null ? (
+              {documentList === null ? (
                 <li className="nb-tree-empty">Chargement…</li>
-              ) : documents.length === 0 ? (
+              ) : documentList.length === 0 ? (
                 <li className="nb-tree-empty">Aucun document</li>
               ) : (
-                documents.map((document) => (
+                documentList.map((document) => (
                   <li key={document.id}>
                     <button
                       type="button"
@@ -206,7 +231,7 @@ export function TreeSidebar({
                       aria-current={document.id === documentId ? 'page' : undefined}
                       title={document.title}
                       data-testid={`tree-doc-${document.id}`}
-                      onClick={() => navigate(`/doc/${document.id}`)}
+                      onClick={() => handleDocumentClick(document)}
                     >
                       {document.title}
                     </button>

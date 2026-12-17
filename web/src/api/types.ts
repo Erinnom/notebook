@@ -87,10 +87,10 @@ export interface DocumentAsset {
 /** Rôle d'un partage (components/schemas/Share.role) */
 export type ShareRole = 'read' | 'write';
 
-/** components/schemas/Share */
+/** components/schemas/Share — le partage porte le PROJET (décision D17). */
 export interface Share {
   id: string;
-  documentId: string;
+  projectId: string;
   role: ShareRole;
   expiresAt?: string | null;
   revokedAt?: string | null;
@@ -98,13 +98,13 @@ export interface Share {
   lastUsedAt?: string | null;
 }
 
-/** POST /api/documents/{id}/shares — le jeton n'est retourné qu'ici. */
+/** POST /api/projects/{id}/shares — le jeton n'est retourné qu'ici. */
 export interface ShareCreated extends Share {
   token?: string;
   url?: string;
 }
 
-/** Corps de POST /api/documents/{id}/shares */
+/** Corps de POST /api/projects/{id}/shares */
 export interface CreateShareRequest {
   role: ShareRole;
   /** Absent/null = pas d'expiration. ISO 8601. */
@@ -121,6 +121,9 @@ export interface RenderRequest {
   markdown: string;
   /** Pseudo invité (tracé dans les métriques, optionnel). */
   pseudo?: string;
+  /** Invité uniquement : document visé par le rendu — doit appartenir au
+   *  projet partagé ; absent → le plus récemment modifié (décision D17). */
+  documentId?: string;
 }
 
 /** Statuts d'une tâche (components/schemas/RenderStatus.status) */
@@ -152,12 +155,15 @@ export interface RenderStatus {
   pageCount?: number | null;
 }
 
-/** GET /api/s/{token} — résolution d'un lien de partage (public). */
+/** GET /api/s/{token} — résolution d'un lien de partage (public).
+ *  Le partage porte le PROJET (décision D17) : la résolution liste TOUS les
+ *  documents du projet, tri « modification décroissante ». */
 export interface ShareResolution {
-  documentId: string;
-  title: string;
+  projectId: string;
+  projectName: string;
   role: ShareRole;
   expiresAt?: string | null;
+  documents: Array<{ id: string; title: string; updatedAt: string }>;
 }
 
 /** components/schemas/Error — enveloppe de toutes les réponses d'erreur. */

@@ -2,8 +2,9 @@
  * Tests de l'arborescence latérale (« Projet » → documents → images) :
  * TreeSidebar (listing, navigation, surlignage du document courant, clic
  * image = insertion ou copie selon les droits, bouton « copier » par ligne,
- * rafraîchissement après upload) et garde invité (GuestPage : section Images
- * uniquement ; lecture seule → copie ; écriture → insertion au curseur).
+ * rafraîchissement après upload), garde invité et liste des documents FOURNIE
+ * par la résolution du partage (décision D17 : l'invité voit tous les
+ * documents du projet).
  *
  * API mockée, MemoryRouter pour la navigation, éditeur CodeMirror réel pour
  * la garde invité (même pattern que guest.test.tsx).
@@ -288,11 +289,12 @@ describe('TreeSidebar — garde invité', () => {
 });
 
 describe('GuestPage — arborescence', () => {
-  it('invité lecture seule : panneau replié par défaut, bascule, Images seule, clic = copie', async () => {
+  it('invité lecture seule : panneau replié par défaut, bascule, Documents du projet + Images, clic = copie', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
-      documentId: DOC_CURRENT.id,
-      title: 'Doc partagé',
+      projectId: PROJECT_ID,
+      projectName: 'Projet partagé',
       role: 'read',
+      documents: [DOC_CURRENT],
     });
     renderGuest('/s/tok-abc?pseudo=Alice');
 
@@ -314,8 +316,11 @@ describe('GuestPage — arborescence', () => {
     );
     await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
 
-    // Garde invité : PAS de section Documents.
-    expect(screen.queryByRole('heading', { name: 'Documents' })).toBeNull();
+    // D17 : l'invité VOIT les documents du projet (liste fournie par la
+    // résolution — aucun appel listDocuments, pas de session).
+    expect(screen.getByRole('heading', { name: 'Documents' })).toBeTruthy();
+    expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy();
+    expect(api.listDocuments).not.toHaveBeenCalled();
 
     // Lecture seule : clic image = copie du markdown (pas d'insertion).
     fireEvent.click(assetRowButton(ASSET.id));
@@ -326,9 +331,10 @@ describe('GuestPage — arborescence', () => {
 
   it('invité en écriture : clic image = insertion au curseur de l\'éditeur', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
-      documentId: DOC_CURRENT.id,
-      title: 'Doc écriture',
+      projectId: PROJECT_ID,
+      projectName: 'Projet écriture',
       role: 'write',
+      documents: [DOC_CURRENT],
     });
     const { container } = renderGuest('/s/tok-xyz?pseudo=Bob');
 

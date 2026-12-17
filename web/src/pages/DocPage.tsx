@@ -280,6 +280,42 @@ export function DocPage() {
     [doc, projects, push],
   );
 
+  // ---- nouveau document dans le MÊME projet (décision D17 : l'étape
+  // « Mes documents » ayant disparu, la création vit dans la page document) --
+  const [creatingDoc, setCreatingDoc] = useState(false);
+  const handleNewDoc = useCallback(async (): Promise<void> => {
+    setCreatingDoc(true);
+    try {
+      const created = await api.createDocument({
+        title: 'Sans titre',
+        projectId: doc?.projectId ?? undefined,
+      });
+      navigate(`/doc/${created.id}`);
+    } catch (error) {
+      push(errorMessage(error));
+      setCreatingDoc(false);
+    }
+  }, [doc, navigate, push]);
+
+  // ---- corbeille (suppression du document ouvert) ----------------------------
+  // La vue liste « Mes documents » ayant disparu (D17), la suppression vit
+  // dans la page document : après DELETE, la redirection `/projects/:id`
+  // ouvre le document le plus récemment modifié restant — ou en crée un si
+  // le projet est vidé (logique D17 réutilisée).
+  const [deletingDoc, setDeletingDoc] = useState(false);
+  const handleDeleteDoc = useCallback(async (): Promise<void> => {
+    if (!doc) return;
+    if (!window.confirm(`Mettre « ${doc.title} » à la corbeille ?`)) return;
+    setDeletingDoc(true);
+    try {
+      await api.deleteDocument(doc.id);
+      navigate(doc.projectId ? `/projects/${doc.projectId}` : '/dashboard');
+    } catch (error) {
+      push(errorMessage(error));
+      setDeletingDoc(false);
+    }
+  }, [doc, navigate, push]);
+
   // ---- export PDF ------------------------------------------------------------
   const handleExportPdf = useCallback(async (): Promise<void> => {
     setExporting(true);
@@ -440,9 +476,19 @@ export function DocPage() {
             </Button>
           </>
         ) : null}
-        <Link className="nb-btn" to={`/share/${doc.id}`}>
-          Partager
-        </Link>
+        <Button small onClick={() => void handleNewDoc()} disabled={creatingDoc} data-testid="new-document">
+          {creatingDoc ? 'Création…' : 'Nouveau document'}
+        </Button>
+        {!readOnly ? (
+          <Button small onClick={() => void handleDeleteDoc()} disabled={deletingDoc} data-testid="delete-document">
+            {deletingDoc ? 'Corbeille…' : 'Corbeille'}
+          </Button>
+        ) : null}
+        {doc.projectId ? (
+          <Link className="nb-btn" to={`/share/${doc.projectId}`} data-testid="share-project">
+            Partager
+          </Link>
+        ) : null}
         <Button onClick={() => void handleExportPdf()} disabled={exporting}>
           {exporting ? 'Export…' : 'Exporter le PDF'}
         </Button>

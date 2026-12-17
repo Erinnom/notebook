@@ -133,10 +133,11 @@ describe.skipIf(!serverUp)('collab E2E (serveur réel)', () => {
       body: { title: `E2E ${stamp}`, markdown: 'graine initiale\n' },
     });
     expect(docResponse.status, 'create document').toBe(201);
-    const doc = (await docResponse.json()) as { id: string };
+    const doc = (await docResponse.json()) as { id: string; projectId: string };
 
-    // 3. Partage en écriture (le jeton n'est retourné que dans cette réponse).
-    const shareResponse = await apiRequest(`/api/documents/${doc.id}/shares`, {
+    // 3. Partage PORTÉ PAR LE PROJET du document (décision D17) — le jeton
+    // n'est retourné que dans cette réponse.
+    const shareResponse = await apiRequest(`/api/projects/${doc.projectId}/shares`, {
       method: 'POST',
       body: { role: 'write', expiresAt: null },
     });

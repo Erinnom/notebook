@@ -1,16 +1,22 @@
 /**
  * Page invité (`/s/:token`) — accès par lien de partage, sans compte.
  *
+ * Décision D17 : le partage porte le PROJET — la résolution liste TOUS ses
+ * documents ; l'invité bascule de document sans re-authentification (même
+ * jeton, nouveau provider).
+ *
  * Flux (contrats openapi + websocket-protocol) :
- * 1. `GET /api/s/{token}` (public) → {documentId, title, role} — 404/410 gérés ;
+ * 1. `GET /api/s/{token}` (public) → {projectId, projectName, role,
+ *    documents[]} — 404/410 gérés ;
  * 2. pseudo invité : query param `?pseudo=` sinon petit formulaire de join
  *    (le server nettoie et stamppe le pseudo — contrat §2/§3) ;
  * 3. connexion WS avec `token` (message d'auth du provider) ET `?token=&pseudo=`
- *    (requestParameters lus par onAuthenticate) ;
+ *    (requestParameters lus par onAuthenticate) — le document ouvert est le
+ *    premier de la liste (le plus récemment modifié) ;
  * 4. role=read → éditeur en lecture seule + bandeau (le server impose le vrai
  *    readOnly ; ici c'est cohérent) ;
- * 5. rendus via `/api/s/{token}/render*` (le jeton dans le chemin = la preuve,
- *    aucun cookie ni CSRF requis).
+ * 5. rendus via `/api/s/{token}/render*` avec le `documentId` du document
+ *    ouvert (le jeton dans le chemin = la preuve, aucun cookie ni CSRF).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -46,6 +52,9 @@ export function GuestPage() {
   const [joined, setJoined] = useState(Boolean(pseudoFromQuery.trim()));
 
   const [resolution, setResolution] = useState<ShareResolution | null>(null);
+  /** Document ouvert (décision D17) : le PLUS RÉCEMMENT modifié du projet par
+   *  défaut ; la bascule se fait depuis l'arborescence, même jeton. */
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<CollabDoc | null>(null);
   /** Corps du document (Y.Text) — SANS frontmatter (paramètres dans la Y.Map). */
@@ -67,7 +76,12 @@ export function GuestPage() {
     const controller = new AbortController();
     void api
       .resolveShare(token, controller.signal)
-      .then((resolved) => setResolution(resolved))
+      .then((resolved) => {
+        setResolution(resolved);
+        // Le premier élément est le document le plus récemment modifié
+        // (tri `updated_at DESC` côté server).
+        setActiveDocId(resolved.documents[0]?.id ?? null);
+      })
       .catch((error) => {
         if (controller.signal.aborted) return;
         setResolveError(errorMessage(error));
@@ -76,6 +90,8 @@ export function GuestPage() {
   }, [token]);
 
   // ---- bundle Yjs (StrictMode-safe) ----------------------------------------
+  // Recréé à CHAQUE bascule de document (D17) : le contenu voyage dans le
+  // ydoc du document ouvert.
   useEffect(() => {
     const created = createCollabDoc();
     setBundle(created);
@@ -83,14 +99,14 @@ export function GuestPage() {
       created.destroy();
       setBundle(null);
     };
-  }, [token]);
+  }, [token, activeDocId]);
 
   // ---- provider avec jeton de partage ---------------------------------------
   useEffect(() => {
-    if (!bundle || !resolution || !joined) return undefined;
+    if (!bundle || !resolution || !joined || !activeDocId) return undefined;
     initLocalUser(bundle.awareness, pseudo || 'Invité', pickTabColor());
     const provider = createCollabProvider({
-      documentId: resolution.documentId,
+      documentId: activeDocId,
       ydoc: bundle.ydoc,
       awareness: bundle.awareness,
       token,
@@ -123,7 +139,7 @@ export function GuestPage() {
       provider.off('synced', onSynced);
       provider.destroy();
     };
-  }, [bundle, resolution, joined, pseudo, token, push]);
+  }, [bundle, resolution, joined, activeDocId, pseudo, token, push]);
 
   // ---- vue du document : corps (Y.Text) + paramètres (Y.Map « meta ») ------
   // Même contrat que DocPage : le Y.Text ne porte plus que le CORPS, les
@@ -152,9 +168,12 @@ export function GuestPage() {
   const renderedMarkdown = useMemo(() => composeMarkdown(yaml, body), [yaml, body]);
 
   // ---- adapter de rendu (invité) ----------------------------------------------
+  // `documentId` : le document ouvert doit appartenir au projet partagé
+  // (décision D17) — le server valide et répond 403 sinon.
   const renderApi = useMemo<RenderApi>(
     () => ({
-      start: (body: RenderRequest, signal?: AbortSignal) => api.guestStartRender(token, body, signal),
+      start: (body: RenderRequest, signal?: AbortSignal) =>
+        api.guestStartRender(token, { ...body, documentId: activeDocId ?? undefined }, signal),
       status: (jobId: string, signal?: AbortSignal) => api.guestRenderStatus(token, jobId, signal),
       fetchResult: async (url: string, signal?: AbortSignal) => {
         // Le jeton est dans le chemin : aucun cookie requis.
@@ -163,7 +182,7 @@ export function GuestPage() {
         return response.text();
       },
     }),
-    [token],
+    [token, activeDocId],
   );
 
   const render = useRender({
@@ -218,7 +237,7 @@ export function GuestPage() {
     return (
       <main className="nb-page nb-page--narrow">
         <ErrorNotice message={resolveError} />
-        <p className="nb-muted">Demandez au propriétaire du document un nouveau lien.</p>
+        <p className="nb-muted">Demandez au propriétaire du projet un nouveau lien.</p>
       </main>
     );
   }
@@ -232,15 +251,18 @@ export function GuestPage() {
   }
 
   const readOnly = resolution.role === 'read';
+  /** Document ouvert (titre) — pour le bandeau et l'ImageDialog. */
+  const activeDoc = resolution.documents.find((document) => document.id === activeDocId) ?? null;
 
   if (!joined) {
     return (
       <main className="nb-page nb-page--narrow">
-        <h1>{resolution.title}</h1>
+        <h1>{resolution.projectName}</h1>
         <form onSubmit={handleJoin} className="nb-card" noValidate>
           <p className="nb-muted">
-            Vous accédez à ce document en {readOnly ? 'lecture seule' : 'lecture et écriture'}. Choisissez un
-            pseudo pour être identifié aux autres participants.
+            Vous accédez à ce projet en {readOnly ? 'lecture seule' : 'lecture et écriture'} — tous ses
+            documents ({resolution.documents.length}). Choisissez un pseudo pour être identifié aux
+            autres participants.
           </p>
           <Field label="Pseudo" htmlFor="guest-pseudo">
             <input
@@ -265,7 +287,8 @@ export function GuestPage() {
   return (
     <div className="nb-app">
       <div className="nb-guest-banner" role="status">
-        <strong>{resolution.title}</strong>
+        <strong data-testid="guest-project-name">{resolution.projectName}</strong>
+        <span data-testid="guest-document-name">{activeDoc?.title ?? '…'}</span>
         <span>
           {readOnly ? 'Lecture seule' : 'Lecture + écriture'} · invité : {pseudo || 'Invité'}
         </span>
@@ -305,8 +328,10 @@ export function GuestPage() {
           <div className={`nb-doc-layout${treeOpen ? ' nb-doc-layout--tree' : ''}`}>
             {treeOpen ? (
               <TreeSidebar
-                documentId={resolution.documentId}
-                showDocuments={false}
+                documentId={activeDocId ?? ''}
+                showDocuments
+                externalDocuments={resolution.documents}
+                onSelectDocument={setActiveDocId}
                 shareToken={token}
                 canInsert={!readOnly}
                 onInsert={insertImage}
@@ -367,9 +392,9 @@ export function GuestPage() {
           {yamlOpen && bundle ? (
             <YamlHeaderPanel yaml={yaml} onClose={() => setYamlOpen(false)} onSave={saveYaml} />
           ) : null}
-          {imageOpen && resolution ? (
+          {imageOpen && activeDocId ? (
             <ImageDialog
-              documentId={resolution.documentId}
+              documentId={activeDocId}
               shareToken={token}
               onClose={() => setImageOpen(false)}
               onInsert={insertImage}

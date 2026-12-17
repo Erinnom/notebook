@@ -186,17 +186,18 @@ export const api = {
   },
 
   // ------------------------------------------------------------ shares
-  listShares(documentId: string, signal?: AbortSignal): Promise<Share[]> {
-    return apiRequest<Share[]>(`/api/documents/${enc(documentId)}/shares`, { signal });
+  /** Partages du PROJET (décision D17) — tri création décroissant (server). */
+  listShares(projectId: string, signal?: AbortSignal): Promise<Share[]> {
+    return apiRequest<Share[]>(`/api/projects/${enc(projectId)}/shares`, { signal });
   },
 
   /** Création d'un lien : le jeton en clair n'est retourné que dans cette réponse. */
   createShare(
-    documentId: string,
+    projectId: string,
     body: CreateShareRequest,
     signal?: AbortSignal,
   ): Promise<ShareCreated> {
-    return apiRequest<ShareCreated>(`/api/documents/${enc(documentId)}/shares`, {
+    return apiRequest<ShareCreated>(`/api/projects/${enc(projectId)}/shares`, {
       method: 'POST',
       body,
       signal,
@@ -204,8 +205,8 @@ export const api = {
   },
 
   /** Révocation (204) — coupure immédiate des connexions WS concernées. */
-  revokeShare(documentId: string, shareId: string, signal?: AbortSignal): Promise<void> {
-    return apiRequest<void>(`/api/documents/${enc(documentId)}/shares/${enc(shareId)}`, {
+  revokeShare(projectId: string, shareId: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/projects/${enc(projectId)}/shares/${enc(shareId)}`, {
       method: 'DELETE',
       signal,
     });

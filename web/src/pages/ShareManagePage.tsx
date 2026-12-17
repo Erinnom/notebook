@@ -1,6 +1,7 @@
 /**
- * Gestion des partages d'un document (propriétaire) :
- * créer un lien (rôle read/write + expiration optionnelle), copier l'URL,
+ * Gestion des partages d'un PROJET (propriétaire) — décision D17 : le lien
+ * ouvre TOUS les documents du projet, présents et à venir.
+ * Créer un lien (rôle read/write + expiration optionnelle), copier l'URL,
  * révoquer (coupure WS immédiate côté server — contrat §5).
  */
 
@@ -9,7 +10,7 @@ import { Link, useParams } from 'react-router';
 
 import { api } from '../api';
 import { errorMessage } from '../api/client';
-import type { Document, Share, ShareRole } from '../api/types';
+import type { ProjectSummary, Share, ShareRole } from '../api/types';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -23,7 +24,7 @@ export function ShareManagePage() {
   const { id = '' } = useParams<{ id: string }>();
   const { toasts, push, dismiss } = useToasts();
 
-  const [doc, setDoc] = useState<Document | null>(null);
+  const [project, setProject] = useState<ProjectSummary | null>(null);
   const [shares, setShares] = useState<Share[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [role, setRole] = useState<ShareRole>('read');
@@ -36,9 +37,16 @@ export function ShareManagePage() {
   const load = useCallback(async (): Promise<void> => {
     setLoadError(null);
     try {
-      const [loaded, list] = await Promise.all([api.getDocument(id), api.listShares(id)]);
-      setDoc(loaded);
-      setShares(list.filter((share) => !share.revokedAt));
+      // Pas de GET /api/projects/:id : le projet est retrouvé dans le listing
+      // (introuvable ou d'autrui → message + retour, comme l'ancien ProjectPage).
+      const [list, listShares] = await Promise.all([api.listProjects(), api.listShares(id)]);
+      const found = list.items.find((item) => item.id === id) ?? null;
+      if (!found) {
+        setLoadError('Projet introuvable.');
+        return;
+      }
+      setProject(found);
+      setShares(listShares.filter((share) => !share.revokedAt));
     } catch (error) {
       setLoadError(errorMessage(error));
     }
@@ -98,7 +106,7 @@ export function ShareManagePage() {
     );
   }
 
-  if (!doc) {
+  if (!project) {
     return (
       <main className="nb-page">
         <Spinner label="Chargement" />
@@ -109,12 +117,18 @@ export function ShareManagePage() {
   return (
     <main className="nb-page">
       <div className="nb-row" style={{ marginBottom: '1rem' }}>
-        <h1 style={{ margin: 0 }}>Partages — {doc.title}</h1>
+        <h1 style={{ margin: 0 }} data-testid="share-page-title">
+          Partages — {project.name}
+        </h1>
         <span className="nb-spacer" style={{ flex: 1 }} />
-        <Link className="nb-btn" to={`/doc/${doc.id}`}>
-          Ouvrir le document
+        <Link className="nb-btn" to={`/projects/${project.id}`}>
+          Ouvrir le projet
         </Link>
       </div>
+
+      <p className="nb-muted" style={{ marginBottom: '1rem' }}>
+        Un lien ouvre TOUT le projet : tous les documents ci-dessous, y compris ceux créés ensuite.
+      </p>
 
       <ToastStack toasts={toasts} onDismiss={dismiss} />
 

@@ -5,9 +5,11 @@
  * - `/login`       → connexion (publique)
  * - `/register`    → inscription (publique)
  * - `/dashboard`   → « Mes Projets » (session requise, décision D16)
- * - `/projects/:id`→ documents d'un projet (session requise)
+ * - `/projects/:id`→ REDIRECTION vers `/doc/<dernier>` (décision D17 :
+ *                    l'étape intermédiaire « Mes documents » est supprimée ;
+ *                    projet vide → création « Sans titre »)
  * - `/doc/:id`     → éditeur + aperçus (session requise)
- * - `/share/:id`   → gestion des partages (session requise)
+ * - `/share/:id`   → gestion des partages DU PROJET (session requise)
  * - `/s/:token`    → accès invité par lien (public)
  * - `*`            → 404
  *
@@ -22,7 +24,7 @@ import { DocPage } from './pages/DocPage';
 import { GuestPage } from './pages/GuestPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { ProjectPage } from './pages/ProjectPage';
+import { ProjectRedirectPage } from './pages/ProjectRedirect';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ShareManagePage } from './pages/ShareManagePage';
@@ -46,7 +48,7 @@ export const router = createBrowserRouter([
         path: 'projects/:id',
         element: (
           <RequireAuth>
-            <ProjectPage />
+            <ProjectRedirectPage />
           </RequireAuth>
         ),
       },

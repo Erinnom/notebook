@@ -2,9 +2,10 @@
  * Tests de la page invité (`/s/:token`) — REST et provider mockés,
  * rendu réel sous MemoryRouter (éditeur CodeMirror réel inclus).
  *
- * Couvre : résolution du lien (404/410), formulaire de join, rôle read →
- * lecture seule + bandeau, provider créé avec jeton/pseudo, rendu invité
- * démarré avec le pseudo.
+ * Couvre : résolution du lien PROJEt (décision D17 : 404/410), formulaire de
+ * join, rôle read → lecture seule + bandeau, provider créé avec
+ * jeton/pseudo, bascule de document SANS re-auth (même jeton), rendu invité
+ * démarré avec le pseudo et le `documentId` ouvert.
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -17,6 +18,10 @@ vi.mock('../src/api', () => ({
     resolveShare: vi.fn(),
     guestStartRender: vi.fn(),
     guestRenderStatus: vi.fn(),
+    // TreeSidebar (section Documents + Images) les appelle — l'invité les
+    // voit désormais (décision D17).
+    listDocumentAssets: vi.fn(),
+    fetchAssetImage: vi.fn(),
   },
 }));
 
@@ -48,6 +53,9 @@ beforeEach(() => {
   vi.mocked(api.resolveShare).mockReset();
   vi.mocked(api.guestStartRender).mockReset();
   vi.mocked(api.guestRenderStatus).mockReset();
+  vi.mocked(api.listDocumentAssets).mockReset();
+  vi.mocked(api.fetchAssetImage).mockReset();
+  localStorage.clear();
   // Le factory vi.mock survit aux tests : on vide l'historique (implémentation conservée).
   vi.mocked(createCollabProvider).mockClear();
   vi.mocked(api.guestStartRender).mockResolvedValue({
@@ -56,19 +64,22 @@ beforeEach(() => {
     reused: false,
   });
   vi.mocked(api.guestRenderStatus).mockResolvedValue({ jobId: 'g-job', status: 'running' });
+  vi.mocked(api.listDocumentAssets).mockResolvedValue([]);
 });
 
 describe('GuestPage', () => {
   it('résout le lien et rejoint en lecture seule (rôle read, pseudo en query)', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
-      documentId: 'doc-1',
-      title: 'Doc partagé',
+      projectId: 'proj-1',
+      projectName: 'Projet partagé',
       role: 'read',
+      documents: [{ id: 'doc-1', title: 'Doc partagé', updatedAt: '2026-12-16T10:00:00.000Z' }],
     });
     const { container } = renderGuest('/s/tok-abc?pseudo=Alice');
 
     await waitFor(() => expect(screen.getByText('Doc partagé')).toBeTruthy());
     expect(api.resolveShare).toHaveBeenCalledWith('tok-abc', expect.anything());
+    expect(screen.getByTestId('guest-project-name').textContent).toBe('Projet partagé');
     expect(screen.getByText(/Lecture seule · invité : Alice/)).toBeTruthy();
 
     // Éditeur en lecture seule (role=read).
@@ -80,21 +91,57 @@ describe('GuestPage', () => {
       expect.objectContaining({ documentId: 'doc-1', token: 'tok-abc', pseudo: 'Alice' }),
     );
 
-    // Rendu invité démarré via /api/s/{token}/render avec le pseudo.
+    // Rendu invité démarré via /api/s/{token}/render avec le pseudo ET le
+    // documentId ouvert (décision D17).
     await waitFor(() =>
       expect(api.guestStartRender).toHaveBeenCalledWith(
         'tok-abc',
-        expect.objectContaining({ format: 'html', pseudo: 'Alice' }),
+        expect.objectContaining({ format: 'html', pseudo: 'Alice', documentId: 'doc-1' }),
         expect.anything(),
       ),
     );
   });
 
+  it('bascule de document : clic dans l\'arborescence → nouveau provider, MÊME jeton (D17)', async () => {
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      projectId: 'proj-2',
+      projectName: 'Projet multipage',
+      role: 'read',
+      documents: [
+        { id: 'doc-a', title: 'Doc A', updatedAt: '2026-12-16T10:00:00.000Z' },
+        { id: 'doc-b', title: 'Doc B', updatedAt: '2026-12-16T09:00:00.000Z' },
+      ],
+    });
+    // Panneau ouvert par défaut (évite la dépendance au viewport).
+    window.localStorage.setItem('nb.tree-open', 'open');
+    const { container } = renderGuest('/s/tok-multi?pseudo=Zoe');
+
+    await waitFor(() => expect(screen.getByTestId('tree-sidebar')).toBeTruthy());
+    expect(createCollabProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: 'doc-a', token: 'tok-multi' }),
+    );
+
+    // Clic sur le SECOND document de l'arborescence : bascule SANS
+    // re-authentification — même jeton, nouveau document.
+    fireEvent.click(screen.getByTestId('tree-doc-doc-b'));
+    await waitFor(() =>
+      expect(createCollabProvider).toHaveBeenCalledWith(
+        expect.objectContaining({ documentId: 'doc-b', token: 'tok-multi' }),
+      ),
+    );
+    expect(screen.getByTestId('guest-document-name').textContent).toBe('Doc B');
+    // Le bandeau affiche le PROJET (D17), pas un document.
+    expect(screen.getByTestId('guest-project-name').textContent).toBe('Projet multipage');
+    window.localStorage.removeItem('nb.tree-open');
+    void container;
+  });
+
   it('formulaire de join sans pseudo, puis écriture (rôle write)', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
-      documentId: 'doc-2',
-      title: 'Doc ouvert',
+      projectId: 'proj-3',
+      projectName: 'Projet écriture',
       role: 'write',
+      documents: [{ id: 'doc-2', title: 'Doc ouvert', updatedAt: '2026-12-16T10:00:00.000Z' }],
     });
     const { container } = renderGuest('/s/tok-xyz');
 
@@ -118,9 +165,10 @@ describe('GuestPage', () => {
 
   it('paramètres hors du texte : le corps édité ne porte plus `---`, le rendu compose le frontmatter', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
-      documentId: 'doc-3',
-      title: 'Doc paramétrable',
+      projectId: 'proj-4',
+      projectName: 'Projet paramétrable',
       role: 'write',
+      documents: [{ id: 'doc-3', title: 'Doc paramétrable', updatedAt: '2026-12-16T10:00:00.000Z' }],
     });
     const { container } = renderGuest('/s/tok-write');
     await waitFor(() => expect(container.querySelector('#guest-pseudo')).toBeTruthy());
