@@ -32,6 +32,7 @@ import {
   parseThemeKey,
   resolveThemeSlug,
   listThemeSlugs,
+  normalizeAccentCss,
   DEFAULT_THEME,
   type LatexEngine,
 } from "../src/render.js";
@@ -261,20 +262,24 @@ e2e("rendu HTML de reference.md", () => {
     }
   });
 
-  it("injecte le CSS d'aperçu : admonitions arrondies, pleine largeur", () => {
+  it("injecte le CSS d'aperçu : feuille A4, admonitions à angles vifs", () => {
     // Plusieurs blocs <style> possibles (template pandoc + preview.css du
     // worker) : on isole celui qui porte les admonitions.
     const style = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)]
       .map((m) => m[1] ?? "")
       .find((s) => s.includes(".admonition.info")) ?? "";
     expect(style).toContain(".admonition.info");
-    expect(style).toMatch(/\.admonition\s*\{[\s\S]*?border-radius/);
-    // Pleine largeur de l'iframe : le body ne porte AUCUN contraint max-width
-    // — `max-width: none` est permis (il annule le `36em` du template HTML
-    // par défaut de pandoc), toute autre valeur est un contraint.
-    const bodyBlock = style.match(/body\s*\{([^}]*)\}/)?.[1] ?? "";
+    // Angles vifs comme les tcolorbox du template LaTeX (refonte 2026-12-17 :
+    // l'aperçu rapide imite la page PDF « Glacis »).
+    expect(style).toMatch(/\.admonition\s*\{[^}]*border-radius:\s*0/);
+    // Le body EST la feuille : A4 (21cm, marges 2.5cm comme geometry) — le
+    // `36em` du template pandoc par défaut est annulé. Le bloc s'arrête à
+    // l'accolade fermante (les commentaires CSS peuvent contenir des
+    // accolades : \linespread{1.1}) ; pandoc indente le contenu de -H de
+    // 2 espaces, d'où \s* avant l'accolade.
+    const bodyBlock = style.match(/body\s*\{([\s\S]*?)\n\s*\}/)?.[1] ?? "";
     const mw = bodyBlock.match(/max-width:\s*([^;}]+)/)?.[1]?.trim();
-    expect(mw === undefined || mw === "none").toBe(true);
+    expect(mw === "21cm").toBe(true);
   });
 
   it("alias de la syntaxe du template : note→info, important→danger", () => {
@@ -314,6 +319,137 @@ e2e("rendu HTML de reference.md", () => {
     expect(html).toContain("<math"); // MathML par défaut en HTML
     expect(html).toContain("<code");
   });
+});
+
+/* ------------------------------------------------------------------ */
+/* Décoration HTML : parité avec la page PDF (refonte 2026-12-17)     */
+/* ------------------------------------------------------------------ */
+
+e2e("décoration HTML de l'aperçu rapide", () => {
+  const baseFrontmatter = [
+    "---",
+    'title: "Titre décoré"',
+    'subtitle: "Sous-titre"',
+    'author: "Auteur Test"',
+    "institution: \"Équipe Test\"",
+    'version: "9.9"',
+    'confidentiality: "Confidentiel"',
+    'copyright: "© Test"',
+    "---",
+    "",
+    "# Première section",
+    "",
+    "Contenu.",
+    "",
+  ].join("\n");
+
+  async function renderDecorated(overrides: string): Promise<string> {
+    // Les clés de test sont INSÉRÉES dans le frontmatter (avant le
+    // délimiteur fermant), pas ajoutées dans le corps.
+    const idx = baseFrontmatter.indexOf("\n---\n");
+    const md = `${baseFrontmatter.slice(0, idx)}\n${overrides}\n${baseFrontmatter.slice(idx)}`;
+    const { env } = testEnv("decorate");
+    const job = makeJob("html", md);
+    const res = await renderJob(job, { env });
+    expect(res.status).toBe("done");
+    expect(res.error).toBeNull();
+    const out = path.join(env.resultsDir, res.resultPath!);
+    return fsp.readFile(out, "utf8");
+  }
+
+  it("injecte entête/pied courants, institution et bureau", async () => {
+    const html = await renderDecorated("");
+    // Entête : titre à gauche, première section à droite (\rightmark).
+    expect(html).toContain('<div class="nb-runhead"');
+    expect(html).toContain('<span class="nb-runhead-title">Titre décoré</span>');
+    expect(html).toContain('<span class="nb-runhead-mark">Première section</span>');
+    // Pied : auteurs + version · confidentialité + copyright.
+    expect(html).toContain('<div class="nb-runfoot"');
+    expect(html).toContain("Auteur Test");
+    expect(html).toContain("9.9 · Confidentiel");
+    expect(html).toContain("© Test");
+    // Institution réinjectée dans l'entête de titre (le template pandoc
+    // HTML ne l'émet pas).
+    expect(html).toContain('<p class="institution">Équipe Test</p>');
+    // Pas de numérotation ni de couverture sans les clés correspondantes
+    // (les classes subsistent dans le CSS : on vérifie les attributs de
+    // <body>, pas la simple présence de la chaîne).
+    expect(html).not.toMatch(/<body[^>]*nb-numbered/);
+    expect(html).not.toMatch(/<body[^>]*data-cover/);
+  }, 60_000);
+
+  it("numbersections ajoute la classe de numérotation", async () => {
+    const html = await renderDecorated("numbersections: true");
+    expect(html).toMatch(/<body[^>]*class="[^"]*nb-numbered/);
+  }, 60_000);
+
+  it("titlepage : data-cover et plus d'entêtes/pieds", async () => {
+    const html = await renderDecorated("titlepage: true");
+    expect(html).toMatch(/<body[^>]*data-cover="on"/);
+    // Les DIV injectés disparaissent (les CLASSES subsistent dans le CSS).
+    expect(html).not.toContain('<div class="nb-runhead"');
+    expect(html).not.toContain('<div class="nb-runfoot"');
+  }, 60_000);
+
+  it("accent : surcharge --nb-accent en hex normalisé", async () => {
+    const html = await renderDecorated('accent: "#7A3B2E"');
+    expect(html).toContain("--nb-accent: #7a3b2e");
+  }, 60_000);
+
+  it("toc : la table des matières est peuplée (drapeau explicite)", async () => {
+    // Le writer HTML de pandoc ignore la metadata `toc:` — render.ts pose
+    // --table-of-contents ; sans quoi le <nav> reste vide.
+    const html = await renderDecorated("toc: true");
+    const nav = html.match(/<nav id="TOC"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+    expect(nav).toContain("<li>");
+    // Le texte du titre peut être replié sur plusieurs lignes par pandoc.
+    expect(nav).toMatch(/Première\s+section/);
+  }, 60_000);
+
+  it("toc sans toc-title : titre « Contents » injecté devant le nav", async () => {
+    // Le PDF imprime \contentsname ; le writer HTML n'émet que la liste —
+    // decoratePreviewHtml injecte le titre par défaut du writer LaTeX.
+    const html = await renderDecorated("toc: true");
+    expect(html).toContain('<h2 id="toc-title">Contents</h2>');
+    expect(html.indexOf('<h2 id="toc-title">')).toBeLessThan(
+      html.indexOf('<nav id="TOC"'),
+    );
+  }, 60_000);
+
+  it("toc avec toc-title : l'en-tête pandoc est conservé sans doublon", async () => {
+    const html = await renderDecorated("toc: true\ntoc-title: Sommaire");
+    expect(html.match(/<h2 id="toc-title">/g)).toHaveLength(1);
+    expect(html).toContain("Sommaire");
+    expect(html).not.toContain(">Contents<");
+  }, 60_000);
+
+  it("accent invalide : pas de surcharge (valeur du thème)", () => {
+    expect(normalizeAccentCss("#GGHHII")).toBeNull();
+    expect(normalizeAccentCss("bleu")).toBeNull();
+    expect(normalizeAccentCss("#7A3B2E")).toBe("#7a3b2e");
+    expect(normalizeAccentCss("7A3")).toBe("#77aa33");
+  });
+
+  it("valeurs hostiles du frontmatter échappées", async () => {
+    const { env } = testEnv("decorate");
+    const md = [
+      "---",
+      'title: "X <script>alert(1)</script>"',
+      "---",
+      "",
+      "# Section",
+      "",
+      "Contenu.",
+      "",
+    ].join("\n");
+    const job = makeJob("html", md);
+    const res = await renderJob(job, { env });
+    expect(res.status).toBe("done");
+    const html = await fsp.readFile(path.join(env.resultsDir, res.resultPath!), "utf8");
+    // Le titre frontmatter est injecté échappé dans l'entête courante.
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>alert");
+  }, 60_000);
 });
 
 e2e("rendu PDF de reference.md", () => {
@@ -515,8 +651,12 @@ e2e("frontmatter : pas de fuite en HTML", () => {
   }, 60_000);
 
   it("le bloc YAML est parsé en metadata, pas recopié dans le corps", () => {
-    expect(html).not.toContain("---");
-    expect(html).not.toContain("title:");
+    // Le <head> porte le CSS d'aperçu (comments, tags d'exemple dedans) :
+    // seule la zone APRÈS </head> est inspectée pour les fuites YAML.
+    const body = html.slice(html.indexOf("</head>"));
+    expect(body).not.toContain("title:");
+    expect(body).not.toContain("logo:");
+    expect(body).not.toContain("\n---");
     // le titre arrive bien par la metadata (balise <title> autonome)
     expect(html).toContain("<title>Rapport metadata</title>");
   });

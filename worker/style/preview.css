@@ -1,221 +1,728 @@
 /*
- * preview.css — CSS d'aperçu HTML autonome, direction « document imprimable »
- * (choix utilisateur 2026-12-16) : corps serif lisible, titres noirs sobres,
- * tableaux à règles fines pleines, admonitions discrètes — fidèle à l'esprit
- * du PDF exporté (template Erinnom/pdf-template).
- * Injecté dans le <head> du HTML autonome par le pipeline (render.ts, -H).
+ * preview.css — CSS d'aperçu HTML autonome, direction « page imprimée »
+ * IDENTIQUE au PDF exporté (refonte 2026-12-17, demande utilisateur :
+ * « l'aperçu rapide ressemble le plus possible à l'aperçu fidèle »).
+ *
+ * Le rendu de référence est le template LaTeX du thème `default`
+ * (worker/style/themes/default/template-style.sty, palette « Glacis ») :
+ *   - corps sans-serif (Carlito → pile Calibri/système), 11pt, interligne
+ *     resserré (\linespread{1.1}) ;
+ *   - titres sans-serif gras BLEU NUIT (--nb-deep), filet accent sous les
+ *     h1 (\titlerule), numérotation optionnelle (frontmatter
+ *     `numbersections:` — classe .nb-numbered posée par render.ts) ;
+ *   - encadrés (admonitions) : filet coloré 3pt + fond teinté 7% + titre
+ *     coloré gras — mêmes couleurs que les calloutnote/warning/… du .sty ;
+ *   - code : encadré codebox (fond noir!3, cadre noir!15, filet accent 3pt)
+ *     + coloration tango (--highlight-style du PDF) ;
+ *   - tableaux : en-tête accent fond blanc gras, zébrage accent!7/blanc
+ *     (\rowcolors), règles fines accent ;
+ *   - liens : couleur accent, sans soulignement (hyperref colorlinks) ;
+ *   - puce : accent (labelitemi), tiret accent au niveau 2.
+ *
+ * Mise en page : une FEUILLE A4 blanche (21cm, marges 2.5cm comme geometry)
+ * posée sur un « bureau » coloré (comme l'aperçu fidèle pose ses pages),
+ * avec entête/pied de page courants en haut/bas de la feuille (fancyhdr).
+ *
+ * Mécanismes posés par render.ts sur le HTML généré (le template pandoc
+ * par défaut n'émet pas ces métadonnées) :
+ *   - `<html data-theme="…">` : bascule le « bureau » clair/sombre avec le
+ *     thème de l'app (QuickPreview.tsx) ; la FEUILLE reste blanche partout ;
+ *   - `.nb-runhead` / `.nb-runfoot` (divs injectés : entête/pied courants,
+ *     omis sur une page de garde) + classe `.nb-numbered` + attribut
+ *     `data-cover` sur la balise body (decorateHtml) ;
+ *   - `<p class="institution">` réinjecté dans l'entête de titre ;
+ *   - `:root { --nb-accent: … }` quand le frontmatter porte `accent:`.
+ *
  * Contraintes : aucun @import réseau (CSP de l'iframe : default-src 'none',
- * styles inline uniquement — les polices sont des piles système) ; classes
+ * styles inline uniquement — polices = piles système) ; classes
  * contractuelles préservées (.admonition.info|.warning|.danger|.tip,
- * <table>, <math>, <code>, <img>).
+ * <table>, <math>, <code>, <img>, header#title-block-header, nav#TOC).
  */
 
 :root {
-  --nb-ink: #1c1c1a;          /* texte principal (encre d'impression) */
-  --nb-muted: #5c5b57;        /* texte secondaire */
-  --nb-link: #0b4a8f;         /* liens : bleu sombre, sobre */
-  --nb-rule: #c9c8c2;         /* filets de tableau / séparateurs */
-  --nb-rule-soft: #e4e3de;    /* filets secondaires */
-  --nb-code-bg: #f4f3f0;      /* fond des blocs de code */
-  --nb-box-bg: #f6f5f2;       /* fond des encadrés (admonitions, citations) */
-  --nb-info: #34618c;
-  --nb-warning: #8a5a12;
-  --nb-danger: #9c3a35;
-  --nb-tip: #2f6b45;
+  /* ---- Palette « Glacis » — template-style.sty (thème default) -------- */
+  --nb-accent: #243b4a; /* liens, puces, filets, encadrés note, tableaux   */
+  --nb-deep: #102f4e;   /* titres de section et page de garde              */
+  --nb-ink: #0f1b2a;    /* texte courant (\color{ink} à begin document)    */
+  --nb-muted: #5b6b7c;  /* texte secondaire (métadonnées, légendes)        */
+  --nb-tip: #1e8449;    /* callouttip                                      */
+  --nb-warn: #c77700;   /* calloutwarning                                  */
+  --nb-danger: #b03a2e; /* calloutimportant                               */
+  /* ---- Feuille / bureau ------------------------------------------------ */
+  --nb-paper: #ffffff;
+  /* Le « bureau » (autour de la feuille) suit le thème de l'app, comme
+     l'aperçu fidèle (--nb-pdf-host-bg de styles.css). */
+  --nb-desk: light-dark(oklch(92% 0.005 262), oklch(13% 0.008 260));
+  /* ---- Teintes dérivées (xcolor « couleur!N » sur blanc) --------------
+     color-mix recalcule automatiquement quand `accent:` est surchargé. */
+  --nb-tint-7: color-mix(in srgb, var(--nb-accent) 7%, var(--nb-paper));
+  --nb-rule-20: color-mix(in srgb, var(--nb-accent) 20%, var(--nb-paper));
+  --nb-rule-35: color-mix(in srgb, var(--nb-accent) 35%, var(--nb-paper));
+  --nb-rule-60: color-mix(in srgb, var(--nb-accent) 60%, var(--nb-paper));
+  /* noir!3 / noir!15 / noir!4 du .sty (codebox, quotebox) */
+  --nb-code-bg: #f7f7f7;
+  --nb-code-frame: #dadada;
+  --nb-quote-bg: #f5f5f5;
 }
 
-/* Le template HTML par défaut de pandoc 3.14 injecte SON propre <style>
- * (background light-dark, color-scheme dark…) : on fige le scheme clair —
- * l'aperçu imite une page imprimée, jamais un mode sombre. */
+/* Le thème de l'app (posé sur <html> par QuickPreview) ne change QUE le
+   bureau : la feuille imite la page imprimée, blanche dans les deux cas. */
 html {
-  font-size: 16px;
   color-scheme: light;
-  background: #ffffff;
 }
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+html {
+  background: var(--nb-desk);
+}
+
+/* ------------------------------------------------------- la feuille A4 */
 
 body {
-  /* Pile serif système (aucune requête réseau : CSP default-src 'none'). */
-  font-family: Charter, "Bitstream Charter", "Sitka Text", Cambria,
-    "Source Serif Pro", Georgia, "Times New Roman", "Liberation Serif", serif;
+  /* Carlito (police du PDF) : metric-compatible Calibri, repli système. */
+  font-family: Carlito, Calibri, "Segoe UI", Candara, "Trebuchet MS",
+    "Helvetica Neue", Arial, "Liberation Sans", sans-serif;
+  font-size: 11pt; /* \documentclass[11pt] */
+  line-height: 1.32; /* \linespread{1.1} */
   color: var(--nb-ink);
-  background: #ffffff;
-  /* Pleine largeur de l'iframe d'aperçu : le <style> par défaut du template
-     pandoc impose une contraint de largeur (36em) + marges 50px — on
-     l'annule explicitement (exigence utilisateur 2026-12-16 : élargissement). */
-  max-width: none;
-  margin: 0;
-  padding: 2rem 2.5rem 3.5rem;
-  line-height: 1.6;
+  background: var(--nb-paper);
+  /* Feuille A4 : 21cm de large, marges 2.5cm (geometry du .sty). */
+  max-width: 21cm;
+  margin: 1.25rem auto 2rem;
+  padding: 1.6cm 2.5cm 2.5cm;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.18),
+    0 10px 30px rgb(0 0 0 / 0.16);
+  overflow-wrap: break-word;
 }
 
-/* Titres : serif noir, hiérarchie par taille et graisse — sobre, imprimé. */
-h1, h2, h3, h4, h5, h6 {
-  font-family: inherit;
-  color: #111110;
+/* Fenêtre plus étroite qu'une feuille : la feuille devient la fenêtre. */
+@media (max-width: 22cm) {
+  body {
+    max-width: 100%;
+    margin: 0;
+    box-shadow: none;
+    padding: 1.25rem 1.1rem 2rem;
+  }
+}
+
+/* ------------------------------- entête / pied courants (fancyhdr) ----
+ * Injectés par render.ts en premier et dernier enfant de <body>
+ * (.nb-runhead / .nb-runfoot) ; OMIS quand le frontmatter porte
+ * `titlepage:` (la page de garde n'a ni entête ni pied, \pagestyle{empty}).
+ */
+.nb-runhead {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: -1.2cm -2.5cm 1.4cm;
+  padding: 0.55rem 2.5cm 0.5rem;
+  font-size: 9pt; /* \footnotesize */
+  color: var(--nb-muted);
+  border-bottom: 1px solid var(--nb-rule-60); /* \headrule accent!40 */
+}
+
+.nb-runhead-title,
+.nb-runhead-mark {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-runhead-mark {
+  text-align: right;
+}
+
+.nb-runfoot {
+  display: flex;
+  gap: 1rem;
+  margin: 2rem -2.5cm -2.5cm;
+  padding: 0.5rem 2.5cm 0.6rem;
+  font-size: 9pt;
+  color: var(--nb-muted);
+}
+
+/* Trois zones comme fancyfoot : auteurs / métadonnées centrées / reserve
+   (le numéro de page du PDF n'a pas d'équivalent HTML). */
+.nb-runfoot-left,
+.nb-runfoot-center,
+.nb-runfoot-right {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.nb-runfoot-center {
+  text-align: center;
+}
+
+.nb-runfoot-right {
+  text-align: right;
+}
+
+@media (max-width: 22cm) {
+  .nb-runhead {
+    margin: -0.5rem -1.1rem 1.2rem;
+    padding-inline: 1.1rem;
+  }
+  .nb-runfoot {
+    margin: 1.5rem -1.1rem -2rem;
+    padding-inline: 1.1rem;
+  }
+}
+
+/* ---------------------------------------------------- entête de titre --
+ * tplMakeTitleBlock : filet accent 4pt, titre 24pt bleu nuit gras,
+ * sous-titre muted, ligne auteur/institution/date muted. TOUT est
+ * \raggedright dans le .sty — le CSS pandoc centre .title/.author/.date :
+ * on réaligne à gauche (sélecteurs directs, l'héritage ne suffit pas).
+ */
+header#title-block-header,
+header#title-block-header h1.title,
+header#title-block-header .subtitle,
+header#title-block-header .author,
+header#title-block-header .institution,
+header#title-block-header .date {
+  text-align: left;
+}
+
+header#title-block-header {
+  border-top: 5px solid var(--nb-accent); /* \rule{\linewidth}{4pt} */
+  margin: 0.4rem 0 1.6rem;
+  padding-top: 1.1em; /* \vspace{1.2em} après le filet */
+}
+
+header#title-block-header h1.title {
+  font-size: 24pt;
+  line-height: 1.15;
   font-weight: 700;
-  line-height: 1.25;
+  color: var(--nb-deep);
+  border-bottom: 0;
+  margin: 0 0 0.45em;
+  letter-spacing: 0;
 }
-h1 { font-size: 1.7rem;  margin: 1.9rem 0 0.7rem; }
-h2 { font-size: 1.4rem;  margin: 1.6rem 0 0.55rem; }
-h3 { font-size: 1.2rem;  margin: 1.35rem 0 0.45rem; }
-h4 { font-size: 1.05rem; margin: 1.15rem 0 0.35rem; }
-h5, h6 { font-size: 1rem; margin: 1rem 0 0.3rem; }
-h1:first-child,
-h2:first-child { margin-top: 0.2rem; }
-/* Le titre de premier niveau d'un document imprimé porte un filet. */
-h1 { border-bottom: 1px solid var(--nb-rule); padding-bottom: 0.3rem; }
 
-p { margin: 0.65rem 0; }
+header#title-block-header .subtitle {
+  font-size: 14.4pt; /* \Large */
+  color: var(--nb-muted);
+  margin: 0 0 0.8em;
+}
 
-/* Liens : bleu sombre souligné — lecture imprimée, pas d'effet interactif. */
+/* Ligne de métadonnées : auteur (gras) · institution · date, en une ligne. */
+header#title-block-header .author,
+header#title-block-header .institution,
+header#title-block-header .date {
+  display: inline;
+  margin: 0;
+  font-size: 10pt;
+  color: var(--nb-muted);
+}
+
+header#title-block-header .author {
+  font-weight: 700;
+}
+
+header#title-block-header .author::after,
+header#title-block-header .institution::after {
+  content: "\2002\2002"; /* \quad */
+}
+
+/* Page de garde (frontmatter `titlepage:`) — tplMakeCover : filet 6pt,
+   titre 32pt en haut, auteur/institution/date en bas de page. */
+body[data-cover='on'] header#title-block-header {
+  display: flex;
+  flex-direction: column;
+  min-height: 23.5cm;
+  border-top-width: 8px;
+  margin-bottom: 0;
+}
+
+body[data-cover='on'] header#title-block-header h1.title {
+  margin-top: 16%;
+  font-size: 32pt;
+}
+
+body[data-cover='on'] header#title-block-header .author,
+body[data-cover='on'] header#title-block-header .institution,
+body[data-cover='on'] header#title-block-header .date {
+  display: block;
+}
+
+body[data-cover='on'] header#title-block-header .author {
+  margin-top: auto;
+  font-size: 13pt;
+  color: var(--nb-ink);
+}
+
+body[data-cover='on'] header#title-block-header .author::after,
+body[data-cover='on'] header#title-block-header .institution::after {
+  content: none;
+}
+
+/* ------------------------------------------------------------ titres --
+ * titlesec : \section = sans gras \Large bleu nuit + filet accent!35 ;
+ * \subsection = \large bleu nuit ; \subsubsection = ink ; \paragraph et
+ * \subparagraph = runin (le texte suit le titre sur la même ligne).
+ */
+h1 {
+  font-size: 14.4pt;
+  font-weight: 700;
+  color: var(--nb-deep);
+  border-bottom: 1px solid var(--nb-rule-35); /* \titlerule[0.6pt] */
+  padding-bottom: 0.3em;
+  margin: 2.4ex 0 1.4ex;
+}
+
+h2 {
+  font-size: 12pt; /* \large */
+  font-weight: 700;
+  color: var(--nb-deep);
+  margin: 2ex 0 1ex;
+}
+
+h3 {
+  font-size: 11pt;
+  font-weight: 700;
+  color: var(--nb-ink);
+  margin: 1.6ex 0 0.8ex;
+}
+
+/* runin : \paragraph/\subparagraph n'occupent pas leur propre ligne. */
+h4,
+h5,
+h6 {
+  display: inline;
+  font-weight: 700;
+  color: var(--nb-deep);
+}
+h4 + p,
+h5 + p,
+h6 + p {
+  display: inline;
+}
+h5,
+h6 {
+  color: var(--nb-ink);
+  font-style: italic;
+}
+h6 {
+  font-weight: 400;
+}
+
+/* Numérotation (frontmatter `numbersections: true`, secnumdepth 3) :
+   1 / 1.1 / 1.1.1 devant le texte, comme \thesection de titlesec. */
+body.nb-numbered {
+  counter-reset: nbh1 nbh2 nbh3;
+}
+body.nb-numbered h1:not(.title) {
+  counter-increment: nbh1;
+  counter-reset: nbh2 nbh3;
+}
+body.nb-numbered h1:not(.title)::before {
+  content: counter(nbh1) "\2002";
+}
+body.nb-numbered h2 {
+  counter-increment: nbh2;
+  counter-reset: nbh3;
+}
+body.nb-numbered h2::before {
+  content: counter(nbh1) "." counter(nbh2) "\2002";
+}
+body.nb-numbered h3 {
+  counter-increment: nbh3;
+}
+body.nb-numbered h3::before {
+  content: counter(nbh1) "." counter(nbh2) "." counter(nbh3) "\2002";
+}
+
+/* ---------------------------------------------------------- paragraphes */
+
+p {
+  margin: 0.7em 0; /* \parskip{0.7em} */
+}
+
+/* ------------------------------------------------------------ liens ---
+ * hyperref colorlinks : couleur accent, PAS de soulignement.
+ */
 a {
-  color: var(--nb-link);
+  color: var(--nb-accent);
+  text-decoration: none;
+}
+a:visited {
+  color: var(--nb-accent);
+}
+a:hover {
   text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-thickness: 1px;
 }
-a:hover { color: #083a70; }
-/* Le template par défaut met `a:visited { color: inherit }` : on garde la
-   teinte lien même après visite. */
-a:visited { color: var(--nb-link); }
-
-/* Bloc de titre du template (header#title-block-header) : centré (esprit
-   page de titre imprimée) mais marge raisonnable — le défaut met 4em. */
-header {
-  margin-bottom: 1.5rem;
+a:focus-visible {
+  outline: 2px solid var(--nb-accent);
+  outline-offset: 2px;
 }
 
-/* Code : monospace sur fond gris clair, cadre fin — pas d'arrondi marcado. */
-code, pre, kbd, samp {
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
-    "DejaVu Sans Mono", "Liberation Mono", monospace;
+/* -------------------------------------------------------------- code --
+ * codebox du .sty : fond noir!3, cadre noir!15 0.4pt, filet accent 3pt à
+ * gauche, angles vifs ; \small ; coloration tango (--highlight-style du
+ * PDF) — les règles `code span.*` ci-dessous priment sur le CSS embarqué
+ * du template pandoc (même spécificité, injecté après lui via -H).
+ */
+code,
+pre,
+kbd,
+samp {
+  font-family: "Latin Modern Mono", ui-monospace, SFMono-Regular, Menlo,
+    Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
+
 code {
-  background: var(--nb-code-bg);
-  border: 1px solid var(--nb-rule-soft);
-  border-radius: 3px;
-  padding: 0.08em 0.3em;
-  font-size: 0.86em;
+  font-size: 0.95em;
 }
+
 pre {
   background: var(--nb-code-bg);
-  border: 1px solid var(--nb-rule-soft);
-  border-radius: 3px;
-  padding: 0.85rem 1rem;
-  overflow-x: auto;
-  line-height: 1.5;
+  border: 1px solid var(--nb-code-frame);
+  border-left: 3px solid var(--nb-accent);
+  border-radius: 0;
+  padding: 0.55rem 0.75rem;
   margin: 1rem 0;
-  font-size: 0.86rem;
-}
-pre code {
-  background: none;
-  border: none;
-  color: inherit;
-  padding: 0;
-  font-size: inherit;
+  overflow-x: auto;
+  line-height: 1.4;
+  font-size: 10pt; /* \small */
 }
 
-/* Tableaux : règles fines PLEINES (cadre complet, filet double sous l'en-tête)
-   — un tableau imprimé se lit avec ses bordures, pas flottant. */
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* Coloration tango (extraite de `pandoc --highlight-style=tango`). */
+code span.al { color: #ef2929; }
+code span.an { color: #8f5902; font-weight: bold; font-style: italic; }
+code span.at { color: #204a87; }
+code span.bn { color: #0000cf; }
+code span.cf { color: #204a87; font-weight: bold; }
+code span.ch { color: #4e9a06; }
+code span.cn { color: #8f5902; }
+code span.co { color: #8f5902; font-style: italic; }
+code span.cv { color: #8f5902; font-weight: bold; font-style: italic; }
+code span.do { color: #8f5902; font-weight: bold; font-style: italic; }
+code span.dt { color: #204a87; }
+code span.dv { color: #0000cf; }
+code span.er { color: #a40000; font-weight: bold; }
+code span.fl { color: #0000cf; }
+code span.fu { color: #204a87; font-weight: bold; }
+code span.in { color: #8f5902; font-weight: bold; font-style: italic; }
+code span.kw { color: #204a87; font-weight: bold; }
+code span.op { color: #ce5c00; font-weight: bold; }
+code span.ot { color: #8f5902; }
+code span.pp { color: #8f5902; font-style: italic; }
+code span.sc { color: #ce5c00; font-weight: bold; }
+code span.ss { color: #4e9a06; }
+code span.st { color: #4e9a06; }
+code span.va { color: #000000; }
+code span.vs { color: #4e9a06; }
+code span.wa { color: #8f5902; font-weight: bold; font-style: italic; }
+
+/* ---------------------------------------------------------- tableaux --
+ * tpltable : en-tête accent fond blanc gras (\tplth), zébrage
+ * \rowcolors{2}{accent!7}{white}, règles fines accent, \small, pas de
+ * bordures verticales (booktabs).
+ */
 table {
   border-collapse: collapse;
   width: 100%;
-  /* Le template par défaut met `display: block; overflow-x: auto` sur les
-     tableaux : on revient au comportement table (largeur réelle, cellules
-     alignées) ; le défilement horizontal des blocs de code est préservé
-     par la règle `pre` plus bas. */
-  display: table;
-  margin: 1rem 0;
-  font-size: 0.95rem;
-  border: 1px solid #6f6e69;
+  margin: 1.2rem 0;
+  font-size: 10pt;
 }
-/* Filets par défaut du template (tbody/th en currentColor) annulés :
-   le cadre complet et le filet double d'en-tête ci-dessous font foi. */
-tbody {
-  border: none;
-}
+
 thead th {
-  border: 1px solid var(--nb-rule);
-  border-bottom: 2px solid #6f6e69;
-  background: #efeeea;
-  padding: 0.4rem 0.65rem;
-  text-align: left;
+  background: var(--nb-accent);
+  color: var(--nb-paper);
   font-weight: 700;
-  color: #111110;
+  text-align: left;
+  padding: 0.4em 0.6em;
+  border: 1px solid var(--nb-accent);
 }
+
 tbody td {
-  border: 1px solid var(--nb-rule);
-  padding: 0.4rem 0.65rem;
+  padding: 0.4em 0.6em;
+  border-bottom: 1px solid var(--nb-rule-35);
 }
+
+tbody tr:nth-child(odd) {
+  background: var(--nb-tint-7);
+}
+
+table {
+  border-bottom: 2px solid var(--nb-rule-60);
+}
+
 caption {
   caption-side: top;
   text-align: left;
   color: var(--nb-muted);
-  font-size: 0.9em;
+  font-size: 9pt;
   padding-bottom: 0.3rem;
 }
 
-/* Citations : retrait imprimé, filet gauche, texte atténué. */
+/* -------------------------------------------------------- citations --
+ * quotebox : fond noir!4, filet accent!60 à gauche, italique intégral.
+ */
 blockquote {
   margin: 1rem 0;
-  padding: 0.1rem 0 0.1rem 1em;
-  border-left: 3px solid var(--nb-rule);
-  color: var(--nb-muted);
+  padding: 0.45em 0.9em;
+  border-left: 3px solid var(--nb-rule-60);
+  border-radius: 0;
+  background: var(--nb-quote-bg);
+  font-style: italic;
+  color: var(--nb-ink);
 }
-blockquote p { font-style: italic; }
 
-/* Admonitions : <div class="admonition info|warning|danger|tip">.
- * Encadrés DISCRETS : fond gris très légèrement teinté, filet coloré à gauche,
- * titre en petites capitales — sobres, conformes à un document imprimé. */
+blockquote p {
+  margin: 0.2em 0;
+  font-style: italic;
+}
+
+/* ------------------------------------------------------- admonitions --
+ * calloutnote/tip/warning/important : filet coloré 3pt à gauche, fond
+ * teinté 7%, TITRE gras de la couleur (valeur par défaut du template ou
+ * attribut `title` de la Div — render.ts le laisse tel quel en HTML).
+ */
 .admonition {
   border-left: 3px solid;
-  border-radius: 3px;
-  padding: 0.65rem 0.9rem;
+  border-radius: 0;
+  padding: 0.5em 0.9em 0.6em;
   margin: 1rem 0;
-  background: var(--nb-box-bg);
 }
+
 .admonition::before {
   display: block;
   font-weight: 700;
-  font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  margin-bottom: 0.2rem;
+  margin-bottom: 0.15em;
 }
-.admonition.info    { border-color: var(--nb-info);    background: color-mix(in srgb, var(--nb-info) 6%, #fff); }
-.admonition.info::before    { content: "Information"; color: var(--nb-info); }
-.admonition.warning { border-color: var(--nb-warning); background: color-mix(in srgb, var(--nb-warning) 7%, #fff); }
-.admonition.warning::before { content: "Attention";   color: var(--nb-warning); }
-.admonition.danger  { border-color: var(--nb-danger);  background: color-mix(in srgb, var(--nb-danger) 6%, #fff); }
-.admonition.danger::before  { content: "Danger";      color: var(--nb-danger); }
-.admonition.tip     { border-color: var(--nb-tip);     background: color-mix(in srgb, var(--nb-tip) 6%, #fff); }
-.admonition.tip::before     { content: "Astuce";      color: var(--nb-tip); }
 
-/* Listes : puces et numéros neutres (encre), retrait classique. */
-ul, ol { padding-left: 1.5rem; }
-li { margin: 0.25rem 0; }
-ul { list-style-type: disc; }
-ul ul { list-style-type: circle; }
-ul ul ul { list-style-type: square; }
-::marker { color: var(--nb-ink); }
+.admonition.info {
+  border-color: var(--nb-accent);
+  background: var(--nb-tint-7);
+}
+.admonition.info[title]::before {
+  content: attr(title);
+  color: var(--nb-accent);
+}
+.admonition.info:not([title])::before {
+  content: "Note";
+  color: var(--nb-accent);
+}
 
-/* Séparateur horizontal : filet simple, discret. */
+.admonition.warning {
+  border-color: var(--nb-warn);
+  background: color-mix(in srgb, var(--nb-warn) 7%, var(--nb-paper));
+}
+.admonition.warning[title]::before {
+  content: attr(title);
+  color: var(--nb-warn);
+}
+.admonition.warning:not([title])::before {
+  content: "Attention";
+  color: var(--nb-warn);
+}
+
+.admonition.danger {
+  border-color: var(--nb-danger);
+  background: color-mix(in srgb, var(--nb-danger) 7%, var(--nb-paper));
+}
+.admonition.danger[title]::before {
+  content: attr(title);
+  color: var(--nb-danger);
+}
+.admonition.danger:not([title])::before {
+  content: "Important";
+  color: var(--nb-danger);
+}
+
+.admonition.tip {
+  border-color: var(--nb-tip);
+  background: color-mix(in srgb, var(--nb-tip) 7%, var(--nb-paper));
+}
+.admonition.tip[title]::before {
+  content: attr(title);
+  color: var(--nb-tip);
+}
+.admonition.tip:not([title])::before {
+  content: "Astuce";
+  color: var(--nb-tip);
+}
+
+/* ------------------------------------------------------------- listes --
+ * labelitemi : puce ACCENT ; labelitemii : tiret accent (niveau 2).
+ */
+ul,
+ol {
+  padding-left: 1.6em;
+  margin: 0.8em 0;
+}
+li {
+  margin: 0.25em 0;
+}
+ul {
+  list-style-type: disc;
+}
+li::marker {
+  color: var(--nb-accent);
+}
+ul ul {
+  list-style-type: "–";
+}
+ul ul ul {
+  list-style-type: "•";
+}
+ul ul ul li::marker {
+  color: var(--nb-ink);
+}
+
+/* --------------------------------------------------------- séparateur --
+ * Le <hr> du PDF est un filet court centré.
+ */
 hr {
-  border: none;
-  border-top: 1px solid var(--nb-rule);
-  margin: 2rem 0;
+  border: 0;
+  border-top: 1px solid var(--nb-rule-35);
+  width: 45%;
+  margin: 2.2rem auto;
 }
 
-/* Math : rendu brut \( ... \) (pas de MathJax) — espacement aéré. */
-.math.display { margin: 0.8rem 0; }
-
-/* Images : contenues, pas d'arrondi (document imprimé). */
-img {
+/* ------------------------------------------------------------- images --
+ * Figure centrée + légende « Figure N. … » (caption : labelfont gras
+ * bleu accent, texte muted).
+ */
+body {
+  counter-reset: nbfig;
+}
+figure {
+  margin: 1.2rem 0;
+  text-align: center;
+  counter-increment: nbfig;
+}
+figure img {
   max-width: 100%;
   height: auto;
 }
-figure { margin: 1rem 0; }
-figcaption { color: var(--nb-muted); font-size: 0.85em; margin-top: 0.3rem; }
+figcaption {
+  font-size: 9pt;
+  color: var(--nb-muted);
+  margin-top: 0.35em;
+}
+figcaption::before {
+  content: "Figure " counter(nbfig) ". ";
+  color: var(--nb-accent);
+  font-weight: 700;
+}
 
-/* Listes de tâches */
-input[type="checkbox"] { margin-right: 0.4em; accent-color: var(--nb-ink); }
+/* ------------------------------------------------------------ maths ---
+ * Pandoc émet du MathML natif (rendu par le navigateur, CSP comprise).
+ */
+math {
+  font-size: 1.05em;
+}
+math[display='block'] {
+  display: block;
+  text-align: center;
+  margin: 0.8rem 0;
+}
+
+/* -------------------------------------------------------- notes de bas --
+ * Section de notes en fin de document : filet discret, corps réduit.
+ */
+section.footnotes {
+  margin-top: 2.4rem;
+  font-size: 9pt;
+  border-top: 1px solid var(--nb-rule-35);
+  padding-top: 0.5rem;
+}
+a.footnote-ref {
+  color: var(--nb-accent);
+  font-size: 0.8em;
+}
+
+/* ------------------------------------------------------------- table des matières */
+/* Titre du sommaire : le PDF imprime \contentsname (gras bleu nuit, filet
+   clair dessous). Le writer HTML n'émet que la liste : render.ts injecte
+   un en-tête portant l'id toc-title (titre « Contents », celui du writer
+   LaTeX) quand `toc:` est actif sans `toc-title:` ; sinon c'est celui de
+   pandoc qui porte l'id. NB : ne pas écrire la balise littérale ici — les
+   tests scannent le CSS comme le corps. */
+h2#toc-title {
+  color: var(--nb-deep);
+  font-size: 1.15em;
+  font-weight: 700;
+  margin: 1.4rem 0 0.9rem;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--nb-rule-20);
+}
+/* Le titre du sommaire n'est pas une section : pas de numéro. */
+body.nb-numbered h2#toc-title {
+  counter-increment: none;
+}
+body.nb-numbered h2#toc-title::before {
+  content: none;
+}
+
+nav#TOC {
+  margin: 1.4rem 0;
+  font-size: 10.5pt;
+}
+nav#TOC ul {
+  list-style: none;
+  padding-left: 0;
+}
+nav#TOC ul ul {
+  padding-left: 1.6em;
+}
+nav#TOC li {
+  margin: 0.35em 0;
+}
+nav#TOC a {
+  color: var(--nb-deep);
+}
+nav#TOC > ul > li > a {
+  font-weight: 700;
+}
+
+/* Entrées numérotées comme les sections quand `numbersections:` — le PDF
+   imprime \thesection devant chaque entrée ; ici des compteurs CSS (la
+   pagination continue HTML ne permet pas les numéros de page pointillés). */
+body.nb-numbered nav#TOC > ul {
+  counter-reset: nbtoch1;
+}
+body.nb-numbered nav#TOC > ul > li {
+  counter-increment: nbtoch1;
+  counter-reset: nbtoch2;
+}
+body.nb-numbered nav#TOC > ul > li > a::before {
+  content: counter(nbtoch1) "\2002";
+}
+body.nb-numbered nav#TOC > ul > li > ul > li {
+  counter-increment: nbtoch2;
+  counter-reset: nbtoch3;
+}
+body.nb-numbered nav#TOC > ul > li > ul > li > a::before {
+  content: counter(nbtoch1) "." counter(nbtoch2) "\2002";
+}
+body.nb-numbered nav#TOC > ul > li > ul > li > ul > li {
+  counter-increment: nbtoch3;
+}
+body.nb-numbered nav#TOC > ul > li > ul > li > ul > li > a::before {
+  content: counter(nbtoch1) "." counter(nbtoch2) "." counter(nbtoch3) "\2002";
+}
+
+/* --------------------------------------------------------- divers ---- */
+input[type='checkbox'] {
+  margin-right: 0.4em;
+  accent-color: var(--nb-accent);
+}
+
+::selection {
+  background: var(--nb-tint-7);
+}

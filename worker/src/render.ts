@@ -88,6 +88,186 @@ export function resolveThemeSlug(markdown: string, styleDir: string): string {
   return listThemeSlugs(styleDir).includes(key) ? key : DEFAULT_THEME;
 }
 
+/* ------------------------------------------------------------------ */
+/* Décoration de l'aperçu HTML (parité avec le PDF « Glacis »)        */
+/* ------------------------------------------------------------------ */
+
+/** Extrait le premier bloc de frontmatter `---…---` (brut, sans les
+ *  délimiteurs) ; `null` si absent. Même regex que parseThemeKey. */
+function frontmatterBlock(markdown: string): string | null {
+  const fm = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return fm !== null && fm[1] !== undefined ? fm[1] : null;
+}
+
+/** Valeur d'une clé de frontmatter (regex simple, même style que
+ *  parseThemeKey) : clé en début de ligne, valeur nue ou entre guillemets.
+ *  `null` si absente ou vide. */
+function parseFrontmatterValue(fm: string, key: string): string | null {
+  const m = fm.match(new RegExp(`^${key}:[ \\t]*(.*?)\\r?$`, "m"));
+  if (m === null || m[1] === undefined) return null;
+  let v = m[1].trim();
+  if (
+    (v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+    (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
+  ) {
+    v = v.slice(1, -1);
+  }
+  return v.length > 0 ? v : null;
+}
+
+/** Booléen de frontmatter : YAML `true` OU chaîne "true"/"oui"/"yes"
+ *  (metadata.lua normalise de la même manière côté LaTeX). */
+function parseFrontmatterBool(fm: string, key: string): boolean {
+  const v = parseFrontmatterValue(fm, key);
+  return v !== null && /^(true|oui|yes)$/i.test(v);
+}
+
+/** Couleur d'accent du frontmatter → hex CSS `#rrggbb` (3 chiffres
+ *  étendus, `#` optionnel). Hex invalide → `null` (la valeur par défaut
+ *  du thème s'applique, comme le `accent` supprimé de metadata.lua). */
+export function normalizeAccentCss(value: string): string | null {
+  const m = value.trim().match(/^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/);
+  if (m === null || m[1] === undefined) return null;
+  let hex = m[1];
+  if (hex.length === 3) {
+    hex = [...hex].map((c) => c + c).join("");
+  }
+  return `#${hex.toLowerCase()}`;
+}
+
+/** Échappe un texte pour une injection HTML (valeurs de frontmatter :
+ *  contenu utilisateur, hostile attendu comme le reste du document). */
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Texte brut d'un fragment HTML (pour le rightmark : on retire les
+ *  balises et on décode les entités de base). */
+function stripHtmlTags(fragment: string): string {
+  return fragment
+    .replace(/<[^>]*>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .trim();
+}
+
+/**
+ * Décore le HTML autonome produit par pandoc pour qu'il imite la page
+ * PDF du thème (fancyhdr + page de garde + numérotation) :
+ *   - `<div class="nb-runhead">` (titre à gauche, première section à
+ *     droite — approximation de \rightmark, le HTML n'a pas de
+ *     pagination) et `<div class="nb-runfoot">` (auteurs, version ·
+ *     confidentialité, copyright) en premier/dernier enfant de <body> ;
+ *   - `data-cover="on"` sur <body> + entêtes/pieds OMIS quand le
+ *     frontmatter porte `titlepage:` (la page de garde n'a ni entête ni
+ *     pied, \pagestyle{empty}) ;
+ *   - classe `nb-numbered` sur <body> (`numbersections:`) ;
+ *   - `<p class="institution">` réinjecté après la ligne d'auteur
+ *     (le template pandoc HTML ignore cette clé, contrairement au .sty) ;
+ *   - `<h2 id="toc-title">Contents</h2>` injecté devant le <nav> quand
+ *     `toc:` est actif sans `toc-title:` (le PDF imprime \contentsname,
+ *     le writer HTML n'émet que la liste).
+ * Sans frontmatter (ou sans `title:`), le HTML sort tel quel : l'aperçu
+ * reste un document valide.
+ */
+export async function decoratePreviewHtml(htmlFile: string, markdown: string): Promise<void> {
+  const fm = frontmatterBlock(markdown);
+  if (fm === null) return;
+  const html = await fsp.readFile(htmlFile, "utf8");
+  const get = (key: string): string | null => parseFrontmatterValue(fm, key);
+
+  const title = get("title");
+  const cover = parseFrontmatterBool(fm, "titlepage");
+  const numbered = parseFrontmatterBool(fm, "numbersections");
+
+  /* Le CSS d'aperçu (inliné dans <head>) peut contenir la chaîne « <body> »
+     dans ses commentaires : on ne travaille QUE sur la zone après </head>,
+     où le vrai <body> pandoc se trouve. */
+  const headEnd = html.indexOf("</head>");
+  if (headEnd === -1) return;
+  const cut = headEnd + "</head>".length;
+  let rest = html.slice(cut);
+
+  /*Attributs de <body> : data-cover + classe de numérotation. */
+  const bodyMatch = rest.match(/^\s*<body([^>]*)>/);
+  if (bodyMatch === null) return;
+  let attrs = bodyMatch[1] ?? "";
+  if (cover) attrs += ' data-cover="on"';
+  if (numbered) {
+    attrs =
+      /class="([^"]*)"/.test(attrs)
+        ? attrs.replace(/class="([^"]*)"/, (_m, c: string) => `class="${c} nb-numbered"`)
+        : `${attrs} class="nb-numbered"`;
+  }
+  if (attrs !== (bodyMatch[1] ?? "")) {
+    rest = rest.replace(/^\s*<body([^>]*)>/, (m) => `<body${attrs}>`);
+  }
+
+  /* Institution : le template pandoc HTML ne l'émet pas — on la réinjecte
+     dans l'entête de titre, entre l'auteur et la date. */
+  const institution = get("institution");
+  if (institution !== null) {
+    const authorP = rest.match(/<p class="author">[\s\S]*?<\/p>/);
+    if (authorP !== null) {
+      rest = rest.replace(
+        authorP[0],
+        `${authorP[0]}\n<p class="institution">${escapeHtmlText(institution)}</p>`,
+      );
+    }
+  }
+
+  /* Sommaire : le PDF imprime un titre (\contentsname) au-dessus de la
+     liste ; le writer HTML n'émet que le <nav>. Sans `toc-title:`, on
+     injecte le titre par défaut du writer LaTeX (« Contents »). */
+  const tocOn = parseFrontmatterBool(fm, "toc");
+  if (tocOn && get("toc-title") === null) {
+    rest = rest.replace(/(<nav id="TOC")/, '<h2 id="toc-title">Contents</h2>\n$1');
+  }
+
+  /* Entêtes / pieds courants (omis sur une page de garde ; exigent un
+     titre — sans lui, l'aperçu reste sobre). */
+  if (!cover && title !== null) {
+    const afterHeader = rest.split("</header>")[1] ?? rest;
+    const heading = afterHeader.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/);
+    const mark = heading !== null && heading[1] !== undefined ? stripHtmlTags(heading[1]) : "";
+
+    const version = get("version");
+    const confidentiality = get("confidentiality");
+    const copyright = get("copyright");
+    const metaLine1 =
+      version !== null || confidentiality !== null
+        ? [version, confidentiality].filter((v): v is string => v !== null).join(" · ")
+        : null;
+    const metaLines = [metaLine1, copyright].filter((v): v is string => v !== null);
+
+    const author = get("author");
+    const runhead =
+      '<div class="nb-runhead" aria-hidden="true">' +
+      `<span class="nb-runhead-title">${escapeHtmlText(title)}</span>` +
+      (mark !== ""
+        ? `<span class="nb-runhead-mark">${escapeHtmlText(mark)}</span>`
+        : "<span></span>") +
+      "</div>";
+    const runfoot =
+      '<div class="nb-runfoot" aria-hidden="true">' +
+      `<span class="nb-runfoot-left">${author !== null ? escapeHtmlText(author) : ""}</span>` +
+      `<span class="nb-runfoot-center">${metaLines.map(escapeHtmlText).join("<br>")}</span>` +
+      '<span class="nb-runfoot-right"></span>' +
+      "</div>";
+
+    rest = rest.replace(/^\s*<body([^>]*)>/, (m) => `${m}${runhead}`);
+    rest = rest.replace(/<\/body>/, `${runfoot}</body>`);
+  }
+
+  await fsp.writeFile(htmlFile, html.slice(0, cut) + rest, "utf8");
+}
+
 /** Filtres supplémentaires du thème (<themeDir>/filters/*.lua, triés) :
  *  appliqués après les filtres globaux, avant safety.lua (§6). */
 function themeFilterArgs(themeDir: string): string[] {
@@ -615,11 +795,17 @@ function buildPandocArgs(
     `--resource-path=${jobDir}:${themeDir}:${env.styleDir}`,
   ];
   if (job.format === "html") {
+    // `toc:` du frontmatter : le writer HTML de pandoc 3.14 IGNORE la
+    // metadata (contrairement au writer LaTeX) — d'où le drapeau explicite,
+    // sinon la table des matières du PDF n'a pas d'équivalent.
+    const fm = frontmatterBlock(job.markdown);
+    const tocOn = fm !== null && parseFrontmatterBool(fm, "toc");
     return [
       ...common,
       "-t",
       "html",
       "--standalone",
+      ...(tocOn ? ["--table-of-contents"] : []),
       // NB : --embed-resources est INOPÉRANT sous --sandbox (pandoc 3.14 :
       // « Could not fetch resource », vérifié empiriquement) — l'inlining
       // des images `assets/...` se fait côté TS (inlineHtmlAssets).
@@ -754,9 +940,17 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
     await fsp.mkdir(resultsDir, { recursive: true });
     await fsp.writeFile(inputPath, job.markdown, "utf8");
     await prepareAssets(job, env, jobDir);
-    // En-tête HTML : CSS d'aperçu inliné dans le <head> (HTML autonome).
-    const css = await fsp.readFile(path.join(env.styleDir, "preview.css"), "utf8");
-    await fsp.writeFile(path.join(jobDir, "header-preview.html"), `<style>\n${css}\n</style>\n`, "utf8");
+    // En-tête HTML : CSS d'aperçu inliné dans le <head> (HTML autonome) +
+    // surcharge `accent:` du frontmatter (recolorisation Glacis, comme le
+    // \definecolor{accent} du PDF — hex invalide → valeur du thème).
+    let previewCss = await fsp.readFile(path.join(env.styleDir, "preview.css"), "utf8");
+    const fmBlock = frontmatterBlock(job.markdown);
+    const accentKey = fmBlock !== null ? parseFrontmatterValue(fmBlock, "accent") : null;
+    const accentCss = accentKey !== null ? normalizeAccentCss(accentKey) : null;
+    if (accentCss !== null) {
+      previewCss += `\n:root { --nb-accent: ${accentCss}; }\n`;
+    }
+    await fsp.writeFile(path.join(jobDir, "header-preview.html"), `<style>\n${previewCss}\n</style>\n`, "utf8");
     timings.prepare = performance.now() - tPrepare;
 
     /* Deadline global : hard-kill au-delà de limits.timeoutMs (§5, §8). */
@@ -822,6 +1016,7 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
     } else {
       resultFile = path.join(jobDir, "output.html");
       await inlineHtmlAssets(jobDir, resultFile);
+      await decoratePreviewHtml(resultFile, job.markdown);
     }
 
     /* 5. Post-traitement : validation + déplacement vers RESULTS_DIR. */
