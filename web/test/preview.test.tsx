@@ -17,6 +17,7 @@ import {
   useRender,
   type RenderApi,
 } from '../src/preview/useRender';
+import { withCsp } from '../src/preview/QuickPreview';
 
 interface ApiStubs {
   api: RenderApi;
@@ -209,5 +210,32 @@ describe('useRender', () => {
     expect(quickPolls).toHaveLength(40);
     expect(result.current.quickPhase).toBe('error');
     expect(result.current.quickError).toBe('Rendu trop long — réessayez.');
+  });
+});
+/* ------------------------------------------------------------------ */
+/* withCsp : CSP + thème du « bureau » (aperçu rapide ≡ page PDF)     */
+/* ------------------------------------------------------------------ */
+
+describe('withCsp (QuickPreview)', () => {
+  it('injecte la meta CSP dans un document complet', () => {
+    const out = withCsp('<html><head><title>t</title></head><body>x</body></html>');
+    expect(out).toContain('http-equiv="Content-Security-Policy"');
+    expect(out).toContain("default-src 'none'");
+  });
+
+  it('enveloppe un fragment sans <head> dans un squelette minimal', () => {
+    const out = withCsp('<p>fragment</p>');
+    expect(out).toMatch(/^<!doctype html>/);
+    expect(out).toContain('http-equiv="Content-Security-Policy"');
+    expect(out).toContain('<p>fragment</p>');
+  });
+
+  it('le thème ne pilote que le bureau (--nb-desk), jamais la feuille', () => {
+    const light = withCsp('<html><head></head><body>x</body></html>', 'light');
+    const dark = withCsp('<html><head></head><body>x</body></html>', 'dark');
+    expect(light).toContain('--nb-desk:oklch(92% 0.005 262)');
+    expect(dark).toContain('--nb-desk:oklch(13% 0.008 260)');
+    // Par défaut (compatibilité) : thème clair.
+    expect(withCsp('<html><head></head><body>x</body></html>')).toBe(light);
   });
 });
