@@ -112,7 +112,13 @@ const lightEditorTheme = EditorView.theme({
   '.nb-md-url': {
     color: 'var(--nb-text-muted)',
   },
-  /* Code : inline teinté (fond doux, texte rouge sombre, mono). */
+  /* Curseur : CodeMirror le dessine avec une bordure (base theme : NOIRE,
+     claire seulement sous la classe .cm-dark jamais posée ici) — le
+     caretColor ne touche que le curseur natif, masqué par CM6. */
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: 'var(--nb-accent)',
+  },
+  /* Code INLINE : teinté (fond doux, texte rouge sombre, mono). */
   '.nb-md-code': {
     fontFamily: 'var(--nb-font-mono)',
     fontSize: '0.88em',
@@ -121,20 +127,13 @@ const lightEditorTheme = EditorView.theme({
     borderRadius: '4px',
     padding: '0.1em 0.3em',
   },
-  /* Bloc clôturé : mono neutre, style inline réinitialisé. Le corps d'un
-     bloc clôturé est un nœud CodeText (enfant de FencedCode) tagué
-     `monospace` : il hérite de .nb-md-code même si le parent porte
-     special(monospace) — les tags ne s'héritent pas aux enfants. La
-     réinitialisation se fait donc par descendance (spécificité 0-2-0,
-     gagnante sur .nb-md-code quel que soit l'ordre du CSS). */
-  '.nb-md-fence': {
-    fontFamily: 'var(--nb-font-mono)',
-    backgroundColor: 'transparent',
-    color: 'var(--nb-text)',
-    borderRadius: '0',
-    padding: '0',
-  },
-  '.nb-md-fence .nb-md-code': {
+  /* Code CLOTURÉ : mono neutre, style inline réinitialisé. Le mécanisme est
+     la décoration de LIGNE `nb-md-fenced` (ViewPlugin fencedLineDeco de
+     editor/markdown.ts) : un reset par descendance `.nb-md-fence` est
+     impossible — les décorations CM6 s'aplatissent sur le texte, aucun span
+     wrapper n'existe dans le DOM. */
+  '.nb-md-fenced .nb-md-code': {
+    fontSize: '1em',
     backgroundColor: 'transparent',
     color: 'var(--nb-text)',
     borderRadius: '0',
@@ -195,8 +194,12 @@ const darkEditorTheme = EditorView.theme({
     padding: '1rem 1.25rem',
     lineHeight: '1.55',
     caretColor: VIM_FG,
-    /* Curseur bloc, comme vim (CSS `caret-shape`, Chromium/Firefox). */
-    caretShape: 'block',
+  },
+  /* Curseur : CodeMirror le dessine avec une bordure NOIRE (base theme — la
+     variante claire exige la classe .cm-dark, jamais posée ici) : sans cette
+     règle le curseur est INVISIBLE sur le fond sombre. */
+  '.cm-cursor, .cm-dropCursor': {
+    borderLeftColor: VIM_FG,
   },
   '.cm-line': {
     padding: '0',
@@ -250,28 +253,22 @@ const darkEditorTheme = EditorView.theme({
   '.nb-md-url': {
     color: VIM_MUTED,
   },
-  /* Code : couleur pleine sans fond ni cadre (esprit terminal). */
+  /* Code INLINE : teinté comme dans le thème clair (fond doux clair sur
+     terminal sombre) — MÊME affichage structurel que le clair (brief
+     utilisateur 2026-12-17 : le code doit s'afficher de la même façon dans
+     les deux thèmes, seules les couleurs adaptent). */
   '.nb-md-code': {
     fontFamily: 'var(--nb-font-mono)',
+    fontSize: '0.88em',
     color: VIM_CODE,
-    backgroundColor: 'transparent',
-    borderRadius: '0',
-    padding: '0',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: '4px',
+    padding: '0.1em 0.3em',
   },
-  /* Bloc clôturé : mono neutre, style inline réinitialisé. Le corps d'un
-     bloc clôturé est un nœud CodeText (enfant de FencedCode) tagué
-     `monospace` : il hérite de .nb-md-code même si le parent porte
-     special(monospace) — les tags ne s'héritent pas aux enfants. La
-     réinitialisation se fait donc par descendance (spécificité 0-2-0,
-     gagnante sur .nb-md-code quel que soit l'ordre du CSS). */
-  '.nb-md-fence': {
-    fontFamily: 'var(--nb-font-mono)',
-    backgroundColor: 'transparent',
-    color: VIM_FG,
-    borderRadius: '0',
-    padding: '0',
-  },
-  '.nb-md-fence .nb-md-code': {
+  /* Code CLOTURÉ : mono neutre, même mécanisme que le thème clair —
+     décoration de ligne `nb-md-fenced` (fencedLineDeco). */
+  '.nb-md-fenced .nb-md-code': {
+    fontSize: '1em',
     backgroundColor: 'transparent',
     color: VIM_FG,
     borderRadius: '0',

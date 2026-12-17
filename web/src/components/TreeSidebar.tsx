@@ -118,6 +118,14 @@ export interface TreeSidebarProps {
   /** Insertion autorisée (propriétaire ou partage écriture) ; sinon clic = copie. */
   canInsert: boolean;
   onInsert: (markdown: string) => void;
+  /**
+   * Renommage en ligne dans l'arborescence (brief utilisateur 2026-12-17 :
+   * « renommage des fichiers dans la partie arborescence et non dans la
+   * partie header ») — propriétaire seulement ; l'invité n'a pas de PATCH.
+   */
+  canRename?: boolean;
+  /** Appelé après un renommage réussi (la page met à jour ses métadonnées). */
+  onRenamed?: (updated: DocumentMeta) => void;
   /** Incrémenté après un upload : rafraîchit la liste des images. */
   refreshToken?: number;
   /** Retour de copie (toast) — `true` si le presse-papiers a accepté. */
@@ -133,6 +141,8 @@ export function TreeSidebar({
   onSelectDocument,
   canInsert,
   onInsert,
+  canRename = false,
+  onRenamed,
   refreshToken = 0,
   onCopied,
 }: TreeSidebarProps) {
@@ -140,6 +150,9 @@ export function TreeSidebar({
   const [documents, setDocuments] = useState<DocumentMeta[] | null>(null);
   const [assets, setAssets] = useState<DocumentAsset[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Ligne en cours de renommage (id du document) — null si aucune. */
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   // ---- liste des documents (première page, utilisateurs seulement) --------
   // Filtre par projet (D16) : seuls les documents du projet du document
@@ -159,7 +172,10 @@ export function TreeSidebar({
         if (!controller.signal.aborted) setDocuments([]);
       });
     return () => controller.abort();
-  }, [showDocuments, projectId, externalDocuments]);
+    // `documentId` en dépendances : la navigation /doc/a → /doc/b (création
+    // d'un document depuis la page) réutilise le composant — sans elle, un
+    // NOUVEAU document n'apparaît pas dans l'arborescence (brief 2026-12-17).
+  }, [showDocuments, projectId, externalDocuments, documentId]);
 
   const documentList = externalDocuments !== undefined ? externalDocuments : documents;
 
@@ -170,6 +186,28 @@ export function TreeSidebar({
     },
     [onSelectDocument, navigate],
   );
+
+  // ---- renommage en ligne (propriétaire, dans l'arborescence) --------------
+  const startRename = useCallback((target: DocumentMeta): void => {
+    setRenamingId(target.id);
+    setRenameValue(target.title);
+  }, []);
+
+  const commitRename = useCallback(async (): Promise<void> => {
+    const target = documents?.find((document) => document.id === renamingId);
+    const next = renameValue.trim();
+    setRenamingId(null);
+    if (!target || !next || next === target.title) return;
+    try {
+      const updated = await api.updateDocument(target.id, { title: next });
+      setDocuments((previous) =>
+        previous ? previous.map((document) => (document.id === updated.id ? updated : document)) : previous,
+      );
+      onRenamed?.(updated);
+    } catch {
+      // Échec silencieux : la ligne revient au titre précédent au prochain rendu.
+    }
+  }, [documents, renamingId, renameValue, onRenamed]);
 
   // ---- liste des images du document ouvert --------------------------------
   // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion
@@ -223,20 +261,50 @@ export function TreeSidebar({
               ) : documentList.length === 0 ? (
                 <li className="nb-tree-empty">Aucun document</li>
               ) : (
-                documentList.map((document) => (
-                  <li key={document.id}>
-                    <button
-                      type="button"
-                      className="nb-tree-doc"
-                      aria-current={document.id === documentId ? 'page' : undefined}
-                      title={document.title}
-                      data-testid={`tree-doc-${document.id}`}
-                      onClick={() => handleDocumentClick(document)}
-                    >
-                      {document.title}
-                    </button>
-                  </li>
-                ))
+                documentList.map((document) =>
+                  renamingId === document.id ? (
+                    <li key={document.id} className="nb-tree-doc-row">
+                      <input
+                        className="nb-tree-rename"
+                        aria-label={`Renommer « ${document.title} »`}
+                        data-testid="tree-rename-input"
+                        value={renameValue}
+                        autoFocus
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onBlur={() => void commitRename()}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                          if (event.key === 'Escape') setRenamingId(null);
+                        }}
+                      />
+                    </li>
+                  ) : (
+                    <li key={document.id} className="nb-tree-doc-row">
+                      <button
+                        type="button"
+                        className="nb-tree-doc"
+                        aria-current={document.id === documentId ? 'page' : undefined}
+                        title={document.title}
+                        data-testid={`tree-doc-${document.id}`}
+                        onClick={() => handleDocumentClick(document)}
+                      >
+                        {document.title}
+                      </button>
+                      {canRename ? (
+                        <button
+                          type="button"
+                          className="nb-tree-rename-btn"
+                          title="Renommer"
+                          aria-label={`Renommer « ${document.title} »`}
+                          data-testid={`tree-rename-${document.id}`}
+                          onClick={() => startRename(document)}
+                        >
+                          ✎
+                        </button>
+                      ) : null}
+                    </li>
+                  ),
+                )
               )}
             </ul>
           </section>

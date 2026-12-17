@@ -485,6 +485,54 @@ h2 {
   font-weight: 600;
 }
 
+/* Ligne document : bouton de navigation + bouton « renommer » (✎, discret,
+   visible au survol de la ligne — brief utilisateur 2026-12-17 : le
+   renommage vit dans l'arborescence, plus dans l'en-tête d'édition). */
+.nb-tree-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.nb-tree-doc-row .nb-tree-doc {
+  flex: 1;
+  min-width: 0;
+}
+
+.nb-tree-rename-btn {
+  flex: none;
+  background: none;
+  border: 0;
+  border-radius: var(--nb-radius);
+  padding: 0.1rem 0.3rem;
+  font-size: 0.75rem;
+  color: var(--nb-text-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.nb-tree-doc-row:hover .nb-tree-rename-btn,
+.nb-tree-rename-btn:focus-visible {
+  opacity: 1;
+}
+
+.nb-tree-rename-btn:hover {
+  background: var(--nb-bg);
+  color: var(--nb-text);
+}
+
+/* Champ de renommage en ligne (même gabarit que les lignes). */
+.nb-tree-rename {
+  width: 100%;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--nb-text);
+  background: var(--nb-surface);
+  border: 1px solid var(--nb-accent);
+  border-radius: var(--nb-radius);
+  padding: 0.15rem 0.35rem;
+}
+
 /* Ligne image : vignette + nom + mémo (mime · taille) + bouton « copier ». */
 .nb-tree-img-row {
   display: flex;
@@ -945,39 +993,4 @@ h2 {
   min-width: 200px;
 }
 
-/* Fil d'Ariane (« Projets › <projet> › <document> ») — liens discrets,
-   niveau courant en gris sobre. */
-.nb-breadcrumb {
-  display: flex;
-  align-items: baseline;
-  gap: 0.15rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.4rem;
-  font-size: 0.9rem;
-}
 
-.nb-breadcrumb a {
-  text-decoration: none;
-}
-
-.nb-breadcrumb a:hover {
-  text-decoration: underline;
-}
-
-.nb-breadcrumb [aria-current='page'] {
-  color: var(--nb-text-muted);
-  font-weight: 600;
-}
-
-/* Sélecteur natif « Déplacer vers… » (page document) : compact, aligné sur
-   la barre de titre. */
-.nb-move-select {
-  font: inherit;
-  font-size: 0.85rem;
-  border: 1px solid var(--nb-border-strong);
-  border-radius: var(--nb-radius);
-  padding: 0.25rem 0.4rem;
-  background: var(--nb-surface);
-  color: inherit;
-  max-width: 180px;
-}

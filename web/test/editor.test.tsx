@@ -136,4 +136,20 @@ describe('MarkdownEditor', () => {
       expect(container.querySelector('.nb-md-hline-1')).toBeNull();
     });
   });
+
+  it('code clôturé : décorations de ligne `nb-md-fenced` (distinct du code inline)', async () => {
+    // Le reset « bloc clôturé → mono neutre » passe par la classe de LIGNE
+    // (les décorations CM6 s'aplatissent : aucun span wrapper `nb-md-fence`).
+    const { bundle, container } = setup();
+    bundle.ytext.insert(0, 'texte `inline`\n\n```js\nconst a = 1;\n```\n');
+    await waitFor(() => {
+      const fencedLines = container.querySelectorAll('.cm-line.nb-md-fenced');
+      expect(fencedLines.length).toBeGreaterThanOrEqual(3);
+      // Le code inline n'est PAS dans une ligne clôturée.
+      const inline = container.querySelector('.nb-md-code');
+      expect(inline?.closest('.cm-line')?.classList.contains('nb-md-fenced')).toBe(false);
+      // Le corps du bloc clôturé porte bien nb-md-code dans une ligne clôturée.
+      expect(fencedLines[1]?.querySelector('.nb-md-code')).toBeTruthy();
+    });
+  });
 });

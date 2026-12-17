@@ -203,6 +203,20 @@ describe('MarkdownEditor — thème éditeur', () => {
     expect(container.querySelector('.nb-editor-host')?.getAttribute('data-editor-theme')).toBe('light');
   });
 
+  it('thème sombre : curseur éclairci (règle .cm-cursor) + reset du code clôturé', () => {
+    // Régressions 2026-12-17 : (1) le curseur CodeMirror est une bordure
+    // NOIRE par défaut (la variante claire exige .cm-dark) → invisible sur
+    // fond sombre sans règle explicite ; (2) le reset « code clôturé → mono
+    // neutre » passe par la classe de ligne `nb-md-fenced`.
+    act(() => {
+      setTheme('dark');
+    });
+    renderEditor();
+    const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+    expect(styles).toMatch(/\.cm-cursor[^}]*#d6d6d4/i);
+    expect(styles).toContain('.nb-md-fenced .nb-md-code');
+  });
+
   it('la bascule de thème PRÉSERVE le contenu : la vue recréée réaffiche ytext', () => {
     // Régression : y-codemirror ne réinjecte jamais ytext dans une vue
     // fraîchement créée — sans réalignement au montage, la bascule affichait

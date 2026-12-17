@@ -14,16 +14,74 @@
  *   largeur (ViewPlugin `codeBlockPanel` supprimé), plus de filets citation/hr,
  *   plus d'espacements verticaux au-dessus des titres.
  * - `styleTags` complémentaires : `FencedCode`/`CodeBlock` →
- *   `special(monospace)` (code en mono neutre, distinct du code inline
- *   teinté — les tags ne s'héritent pas aux enfants, le reset se fait par
- *   descendance dans le thème) et `ListMark` → `special(list)` (marqueur
+ *   `special(monospace)` et `ListMark` → `special(list)` (marqueur
  *   accentué ; le nœud liste complet reste neutre).
+ * - `fencedLineDeco` : décore les lignes des blocs clôturés (`nb-md-fenced`)
+ *   — c'est LE mécanisme qui distingue le code clôturé (mono neutre) du code
+ *   inline (teinté) : les décorations CM6 s'aplatissent sur le texte, aucun
+ *   span wrapper `nb-md-fence` n'existe dans le DOM.
  */
 
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { styleTags, tags } from '@lezer/highlight';
-import type { Extension } from '@codemirror/state';
+import {
+  Decoration,
+  ViewPlugin,
+  type DecorationSet,
+  type EditorView,
+  type ViewUpdate,
+} from '@codemirror/view';
+import { RangeSetBuilder, type Extension } from '@codemirror/state';
+
+/**
+ * Décoration de LIGNE `nb-md-fenced` sur chaque ligne d'un bloc clôturé
+ * (FencedCode/CodeBlock). Indispensable : le reset CSS « code inline → mono
+ * neutre » par descendance (`.nb-md-fence .nb-md-code`) ne marche JAMAIS —
+ * les décorations CM6 s'aplatissent sur le texte (aucun span `nb-md-fence`
+ * wrapper dans le DOM), donc le corps d'un bloc clôturés porterait le style
+ * « code inline » (fond teinté) comme le code inline. La classe est posée sur
+ * la ligne : `.nb-md-fenced .nb-md-code` cible le span imbriqué.
+ */
+const fencedLineDeco = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+
+    update(update: ViewUpdate): void {
+      if (update.docChanged || update.viewportChanged) {
+        this.decorations = this.build(update.view);
+      }
+    }
+
+    build(view: EditorView): DecorationSet {
+      const builder = new RangeSetBuilder<Decoration>();
+      // Une décoration de ligne CM6 s'applique via un range de LARGEUR NULLE
+      // en début de ligne — un range non nul viderait le texte.
+      const marks: number[] = [];
+      const doc = view.state.doc;
+      syntaxTree(view.state).iterate({
+        enter: (node) => {
+          if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
+            const start = doc.lineAt(node.from);
+            const end = doc.lineAt(node.to);
+            for (let n = start.number; n <= end.number; n++) marks.push(doc.line(n).from);
+            return false;
+          }
+        },
+      });
+      marks.sort((a, b) => a - b);
+      for (const from of marks) {
+        builder.add(from, from, Decoration.line({ class: 'nb-md-fenced' }));
+      }
+      return builder.finish();
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
 
 /**
  * Coloration minimale. L'ORDRE des specs compte : `HighlightStyle.define`
@@ -78,5 +136,6 @@ export function markdownExtensions(): Extension {
       extensions: { props: [simpleStyleTags] },
     }),
     syntaxHighlighting(simpleHighlightStyle),
+    fencedLineDeco,
   ];
 }

@@ -22,6 +22,7 @@ vi.mock('../src/api', () => ({
     resolveShare: vi.fn(),
     guestStartRender: vi.fn(),
     guestRenderStatus: vi.fn(),
+    updateDocument: vi.fn(),
   },
 }));
 
@@ -116,6 +117,7 @@ beforeEach(() => {
   vi.mocked(api.resolveShare).mockReset();
   vi.mocked(api.guestStartRender).mockReset();
   vi.mocked(api.guestRenderStatus).mockReset();
+  vi.mocked(api.updateDocument).mockReset();
   localStorage.clear();
 
   vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC_CURRENT, DOC_OTHER] });
@@ -271,6 +273,69 @@ describe('TreeSidebar — utilisateur authentifié', () => {
     await waitFor(() => expect(api.listDocumentAssets).toHaveBeenCalledTimes(1));
     view.rerender(sidebarElement({ showDocuments: true, canInsert: true, onInsert: vi.fn() }, 1));
     await waitFor(() => expect(api.listDocumentAssets).toHaveBeenCalledTimes(2));
+  });
+
+  it('navigation /doc/a → /doc/b : la liste des documents est re-fetchée (nouveau document visible)', async () => {
+    // Régression (brief 2026-12-17) : la création d'un document depuis la
+    // page réutilise le composant — sans `documentId` en dépendances du
+    // listing, le nouveau document n'apparaissait jamais dans l'arborescence.
+    const props = { showDocuments: true, canInsert: true, onInsert: vi.fn() };
+    const view = renderSidebar({ ...props, documentId: DOC_CURRENT.id });
+    await waitFor(() => expect(api.listDocuments).toHaveBeenCalledTimes(1));
+    view.rerender(sidebarElement({ ...props, documentId: DOC_OTHER.id }));
+    await waitFor(() => expect(api.listDocuments).toHaveBeenCalledTimes(2));
+  });
+
+  it('canRename : renommage en ligne (✎ → champ → Entrée) + callback onRenamed', async () => {
+    vi.mocked(api.updateDocument).mockResolvedValue({ ...DOC_CURRENT, title: 'Nouveau titre' });
+    const onRenamed = vi.fn();
+    renderSidebar({
+      showDocuments: true,
+      canInsert: true,
+      onInsert: vi.fn(),
+      canRename: true,
+      onRenamed,
+    });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-rename-${DOC_CURRENT.id}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`tree-rename-${DOC_CURRENT.id}`));
+    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Nouveau titre' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(api.updateDocument).toHaveBeenCalledWith(DOC_CURRENT.id, { title: 'Nouveau titre' }),
+    );
+    await waitFor(() =>
+      expect(onRenamed).toHaveBeenCalledWith(expect.objectContaining({ title: 'Nouveau titre' })),
+    );
+    expect(screen.getByText('Nouveau titre')).toBeTruthy();
+  });
+
+  it('canRename absent (invité, lecture) : aucun bouton de renommage', async () => {
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    await waitFor(() => expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy());
+    expect(screen.queryByTestId(`tree-rename-${DOC_CURRENT.id}`)).toBeNull();
+  });
+
+  it('renommage échoué : le titre précédent est conservé, pas de callback', async () => {
+    vi.mocked(api.updateDocument).mockRejectedValue(new Error('429'));
+    const onRenamed = vi.fn();
+    renderSidebar({
+      showDocuments: true,
+      canInsert: true,
+      onInsert: vi.fn(),
+      canRename: true,
+      onRenamed,
+    });
+    await waitFor(() => expect(screen.getByTestId(`tree-rename-${DOC_CURRENT.id}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`tree-rename-${DOC_CURRENT.id}`));
+    const input = screen.getByTestId('tree-rename-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Cassé' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.updateDocument).toHaveBeenCalled());
+    expect(onRenamed).not.toHaveBeenCalled();
+    expect(screen.getByText('Doc courant')).toBeTruthy();
   });
 });
 
