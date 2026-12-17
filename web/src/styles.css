@@ -1,67 +1,153 @@
 /* ------------------------------------------------------------------ */
-/* Notebook — feuille de style globale, sobre, sans framework externe  */
+/* Notebook — feuille de style globale (refonte design 2026-12-17,     */
+/* skill web-app-design). Sans framework : un système de tokens en     */
+/* trois couches, consommé par toutes les règles.                     */
+/*                                                                     */
+/* 1. PRIMITIVES  `--pl-*`  : palette oklch brute — les composants ne  */
+/*    les touchent JAMAIS (couche technique).                          */
+/* 2. SÉMANTIQUES `--nb-*`  : light-dark() — basculent avec            */
+/*    `color-scheme`, donc avec l'attribut data-theme posé sur <html>. */
+/*    Les composants ne consomment QUE ces noms.                       */
+/* 3. ÉCHELLES    : espacement 4px (--space-*), typographie            */
+/*    (--text-*), rayons (--radius-*), ombres (--shadow-*), motion     */
+/*    (--motion-*, --ease-out), z-index (--z-*).                       */
+/*                                                                     */
+/* Le thème sombre n'est PAS une inversion : surfaces 17–22 % de       */
+/* clarté (jamais #000 — halation), texte blanc cassé (jamais #FFF),   */
+/* accent désaturé éclairci, élévation par surfaces + bordures.        */
+/* Contrastes vérifiés WCAG 2.2 AA (4.5:1 texte, 3:1 UI) dans les      */
+/* deux schémas — script de validation : /tmp/opencode/oklab2.mjs.     */
+/*                                                                     */
+/* CHOIX ASSUMÉ : l'aperçu rapide HTML reste « papier blanc » dans les */
+/* DEUX thèmes (token --nb-paper : il imite la page imprimée /         */
+/* l'export PDF) ; seul l'entourage suit le thème.                     */
 /* ------------------------------------------------------------------ */
 
 :root {
   color-scheme: light;
-  --nb-bg: #f6f7f9;
-  --nb-surface: #ffffff;
-  --nb-border: #d9dce1;
-  --nb-border-strong: #b9bec7;
-  --nb-text: #1c2026;
-  --nb-text-muted: #5c6470;
-  --nb-accent: #2456a6;
-  --nb-accent-hover: #1d4688;
-  --nb-on-accent: #ffffff;
-  --nb-danger: #b3261e;
-  --nb-danger-bg: #fdecea;
-  --nb-ok: #1a7f37;
-  --nb-ok-bg: #e8f5e9;
-  --nb-warn-bg: #fff4e5;
-  --nb-warn-border: #d9a13b;
-  --nb-warn-text: #7a5310;
-  --nb-pdf-host-bg: #e9ebee;
-  --nb-radius: 6px;
+
+  /* ---- 1. Primitives oklch (couche technique) ---------------------- */
+  --pl-white: oklch(100% 0 0);
+  --pl-gray-50: oklch(97.2% 0.005 262);
+  --pl-gray-100: oklch(92% 0.005 262);
+  --pl-gray-200: oklch(88% 0.008 262);
+  --pl-gray-400: oklch(52% 0.02 265);
+  --pl-gray-500: oklch(60% 0.02 262);
+  --pl-gray-600: oklch(50% 0.02 262);
+  --pl-gray-700: oklch(30% 0.015 265);
+  --pl-gray-800: oklch(25% 0.015 262);
+  --pl-gray-850: oklch(22% 0.012 265);
+  --pl-gray-900: oklch(17.4% 0.008 265);
+  --pl-gray-950: oklch(13% 0.008 260);
+  --pl-blue-600: oklch(45% 0.12 262);
+  --pl-blue-700: oklch(38% 0.11 262);
+  --pl-blue-350: oklch(70% 0.12 262);
+  --pl-blue-250: oklch(78% 0.1 262);
+  --pl-red-600: oklch(47% 0.17 27);
+  --pl-red-100: oklch(95% 0.02 27);
+  --pl-red-400: oklch(68% 0.16 27);
+  --pl-red-900: oklch(25% 0.035 27);
+  --pl-green-600: oklch(48% 0.13 150);
+  --pl-green-100: oklch(95% 0.03 150);
+  --pl-green-400: oklch(70% 0.14 150);
+  --pl-green-900: oklch(25% 0.035 152);
+  --pl-amber-100: oklch(96% 0.03 85);
+  --pl-amber-200: oklch(80% 0.11 85);
+  --pl-amber-400: oklch(62% 0.11 83);
+  --pl-amber-500: oklch(64% 0.12 75);
+  --pl-amber-700: oklch(45% 0.09 80);
+  --pl-amber-900: oklch(27% 0.035 84);
+  --pl-ink: oklch(16% 0.02 262);
+
+  /* ---- 2. Tokens sémantiques (light-dark → suit color-scheme) ------ */
+  --nb-bg: light-dark(var(--pl-gray-50), var(--pl-gray-900));
+  --nb-surface: light-dark(var(--pl-white), var(--pl-gray-850));
+  --nb-border: light-dark(var(--pl-gray-200), var(--pl-gray-700));
+  /* Bordure des CONTRÔLES (champs, boutons) : ≥ 3:1 sur surface (WCAG 1.4.11). */
+  --nb-border-strong: light-dark(var(--pl-gray-500), var(--pl-gray-400));
+  --nb-text: light-dark(var(--pl-gray-800), oklch(88% 0.005 90));
+  --nb-text-muted: light-dark(var(--pl-gray-600), oklch(68% 0.015 250));
+  --nb-accent: light-dark(var(--pl-blue-600), var(--pl-blue-350));
+  --nb-accent-hover: light-dark(var(--pl-blue-700), var(--pl-blue-250));
+  --nb-on-accent: light-dark(var(--pl-white), var(--pl-ink));
+  --nb-danger: light-dark(var(--pl-red-600), var(--pl-red-400));
+  --nb-danger-bg: light-dark(var(--pl-red-100), var(--pl-red-900));
+  --nb-ok: light-dark(var(--pl-green-600), var(--pl-green-400));
+  --nb-ok-bg: light-dark(var(--pl-green-100), var(--pl-green-900));
+  --nb-warn-bg: light-dark(var(--pl-amber-100), var(--pl-amber-900));
+  --nb-warn-border: light-dark(var(--pl-amber-500), var(--pl-amber-400));
+  --nb-warn-text: light-dark(var(--pl-amber-700), var(--pl-amber-200));
+  --nb-pdf-host-bg: light-dark(var(--pl-gray-100), var(--pl-gray-950));
+  /* Anneau de focus (WCAG 2.4.13 : ≥ 2px de périmètre, 3:1 sur voisins). */
+  --nb-focus: light-dark(var(--pl-blue-600), var(--pl-blue-350));
+  /* « Papier blanc » : aperçus rapide/fidèle, identiques dans les deux
+     thèmes (ils imitent la page imprimée et l'export PDF). */
+  --nb-paper: var(--pl-white);
+  /* Texte posé sur les teintes arbitraires des curseurs distants. */
+  --nb-on-cursor: var(--pl-white);
+
+  /* ---- Palette « vim » de l'éditeur sombre (coloration syntaxique) -- */
+  --nb-vim-bg: oklch(17.4% 0.008 265);
+  --nb-vim-fg: oklch(87.5% 0.005 95);
+  --nb-vim-muted: oklch(55% 0.015 255);
+  --nb-vim-heading: oklch(70% 0.1 230);
+  --nb-vim-emph: oklch(87% 0.1 100);
+  --nb-vim-code: oklch(70% 0.12 55);
+  --nb-vim-link: oklch(75% 0.13 265);
+  --nb-vim-comment: oklch(70% 0.08 150);
+  --nb-vim-strong: oklch(97% 0.002 260);
+  --nb-vim-selection: oklch(35% 0.05 250);
+  --nb-vim-gutter-border: oklch(25% 0.012 260);
+
+  /* ---- 3a. Échelle d'espacement (base 4px, pas de valeur hors échelle) */
+  --space-1: 0.25rem; /* 4px */
+  --space-2: 0.5rem; /* 8px */
+  --space-3: 0.75rem; /* 12px */
+  --space-4: 1rem; /* 16px */
+  --space-5: 1.5rem; /* 24px */
+  --space-6: 2rem; /* 32px */
+  --space-7: 3rem; /* 48px */
+
+  /* ---- 3b. Échelle typographique (modulaire ×1.25 arrondi) --------- */
+  --text-xs: 0.75rem; /* 12px — mémos, libellés majuscules */
+  --text-sm: 0.875rem; /* 14px — texte secondaire */
+  --text-base: 1rem; /* 16px — corps (WCAG : ≥ 16px) */
+  --text-lg: 1.125rem; /* 18px */
+  --text-xl: 1.25rem; /* 20px — h1 */
+
+  /* ---- 3c. Rayons ---------------------------------------------------- */
+  --radius-sm: 0.25rem; /* 4px — vignettes, puces */
+  --radius-md: 0.375rem; /* 6px — contrôles, cartes */
+  --nb-radius: var(--radius-md); /* alias historique consommé partout */
+
+  /* ---- 3d. Élévation (ombres atténuées en sombre : halation) -------- */
+  --shadow-sm: 0 1px 3px light-dark(oklch(0% 0 0 / 0.14), oklch(0% 0 0 / 0.5));
+  --shadow-md: 0 4px 12px light-dark(oklch(0% 0 0 / 0.16), oklch(0% 0 0 / 0.55));
+  --shadow-lg: 0 12px 32px light-dark(oklch(0% 0 0 / 0.22), oklch(0% 0 0 / 0.6));
+
+  /* ---- 3e. Motion (100–300 ms, transform/opacity uniquement) -------- */
+  --motion-fast: 120ms;
+  --motion-normal: 200ms;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+
+  /* ---- 3f. Superpositions (z-index nommés) -------------------------- */
+  --z-drawer: 40;
+  --z-modal: 41;
+  --z-toast: 1000;
+  --z-skip: 1200;
+
+  /* ---- Polices (système, zéro requête réseau) ----------------------- */
   --nb-font:
     system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --nb-font-mono:
     ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
-/* -------------------------------------------------------------------------- */
-/* THÈME SOMBRE (bascule utilisateur 2026-12-16) — activé par l'attribut      */
-/* `data-theme="dark"` sur <html> (posée avant le premier paint par le script */
-/* inline d'index.html, puis par le store src/theme.ts).                      */
-/*                                                                             */
-/* Même language visuel que le thème clair : SEULES les variables changent,   */
-/* toutes les règles existantes les consomment (fonds, surfaces, textes,      */
-/* bordures, avis). Accent éclairci pour le contraste sur fonds sombres, avec */
-/* texte foncé (`--nb-on-accent`) sur les boutons primaires.                  */
-/*                                                                             */
-/* CHOIX ASSUMÉ : l'aperçu rapide HTML reste « papier blanc » dans les deux   */
-/* thèmes (il imite la page imprimée / l'export PDF — commentaire sur         */
-/* `.preview-iframe` plus bas) ; seul l'entourage suit le thème.              */
-/* -------------------------------------------------------------------------- */
-
-[data-theme='dark'] {
+/* Thème sombre : l'attribut data-theme bascule `color-scheme`, et TOUTES
+   les variables light-dark() se recomputent d'elles-mêmes — aucune
+   duplication de palette (spec CSS Color 5, `light-dark()`). */
+:root[data-theme='dark'] {
   color-scheme: dark;
-  --nb-bg: #101216;
-  --nb-surface: #181b21;
-  --nb-border: #2a2f3a;
-  --nb-border-strong: #3a4150;
-  --nb-text: #d6d6d4;
-  --nb-text-muted: #8b949e;
-  --nb-accent: #6aa1e8;
-  --nb-accent-hover: #8ab6ef;
-  --nb-on-accent: #0c1118;
-  --nb-danger: #e5534b;
-  --nb-danger-bg: #35211f;
-  --nb-ok: #57ab5a;
-  --nb-ok-bg: #16281b;
-  --nb-warn-bg: #322917;
-  --nb-warn-border: #9e7a2f;
-  --nb-warn-text: #e0b45c;
-  --nb-pdf-host-bg: #0b0d10;
 }
 
 * {
@@ -75,7 +161,7 @@ body {
   background: var(--nb-bg);
   color: var(--nb-text);
   font-family: var(--nb-font);
-  font-size: 15px;
+  font-size: var(--text-base);
   line-height: 1.5;
 }
 
@@ -88,13 +174,59 @@ a {
 }
 
 h1 {
-  font-size: 1.35rem;
-  margin: 0 0 0.75rem;
+  /* Type fluide borné entre les pas de l'échelle (18 → 24px). */
+  font-size: clamp(1.125rem, 1rem + 0.75vw, 1.5rem);
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0 0 var(--space-3);
 }
 
 h2 {
-  font-size: 1.1rem;
-  margin: 0 0 0.5rem;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0 0 var(--space-2);
+}
+
+/* ---- Focus visible global (WCAG 2.4.11/2.4.13) ----------------------
+   Jamais d'`outline: none` sans replacement : tout élément focusable au
+   clavier porte un anneau ≥ 2px contrasté, et `scroll-margin-block`
+   garantit qu'il n'est pas occulté par les barres collantes. */
+:focus-visible {
+  outline: 2px solid var(--nb-focus);
+  outline-offset: 2px;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[tabindex] {
+  scroll-margin-block: var(--space-4);
+}
+
+/* Lien d'évitement : premier élément focusable, visible au focus clavier
+   seulement (transform compositoré, pas de reflow). */
+.nb-skip-link {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--space-2);
+  z-index: var(--z-skip);
+  transform: translateY(-250%);
+  background: var(--nb-surface);
+  border: 1px solid var(--nb-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-2) var(--space-3);
+  font-weight: 600;
+  color: var(--nb-accent);
+  text-decoration: none;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.nb-skip-link:focus-visible {
+  transform: translateY(0);
 }
 
 /* ------------------------------------------------------------- mise en page */
@@ -122,8 +254,8 @@ h2 {
 .nb-topbar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
   background: var(--nb-surface);
   border-bottom: 1px solid var(--nb-border);
 }
@@ -141,13 +273,13 @@ h2 {
 
 .nb-page {
   width: 100%;
-  max-width: 1080px;
+  max-width: 68rem;
   margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
+  padding: var(--space-5) var(--space-4) var(--space-7);
 }
 
 .nb-page--narrow {
-  max-width: 420px;
+  max-width: 26rem;
   padding-top: 10vh;
 }
 
@@ -157,7 +289,7 @@ h2 {
    scrollent (exigence utilisateur). */
 .nb-page--doc {
   max-width: none;
-  padding: 0.75rem;
+  padding: var(--space-3);
   flex: 1;
   min-height: 0;
   height: auto;
@@ -169,20 +301,20 @@ h2 {
 .nb-card {
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  padding: 1.25rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
 }
 
 .nb-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .nb-muted {
   color: var(--nb-text-muted);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 /* ------------------------------------------------------------- formulaires */
@@ -190,12 +322,12 @@ h2 {
 .nb-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.9rem;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
 }
 
 .nb-field label {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
@@ -203,24 +335,31 @@ h2 {
 .nb-field select,
 .nb-field textarea {
   font: inherit;
-  padding: 0.45rem 0.6rem;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--nb-border-strong);
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   background: var(--nb-surface);
   color: inherit;
+  transition: border-color var(--motion-fast) var(--ease-out);
 }
 
 .nb-field input:focus,
 .nb-field select:focus,
 .nb-field textarea:focus {
-  outline: 2px solid var(--nb-accent);
-  outline-offset: 1px;
   border-color: var(--nb-accent);
+}
+
+/* État d'erreur du champ lié (via :has — pas de classe JS supplémentaire) :
+   le message fait foi, la bordure suit. */
+.nb-field:has(.nb-field-error) input,
+.nb-field:has(.nb-field-error) select,
+.nb-field:has(.nb-field-error) textarea {
+  border-color: var(--nb-danger);
 }
 
 .nb-field .nb-field-error {
   color: var(--nb-danger);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 
 /* ------------------------------------------------------------- boutons */
@@ -229,18 +368,29 @@ h2 {
   font: inherit;
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.9rem;
-  border-radius: var(--nb-radius);
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.25rem; /* cible ≥ 24px (WCAG 2.5.8) */
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
   border: 1px solid var(--nb-border-strong);
   background: var(--nb-surface);
   color: var(--nb-text);
   cursor: pointer;
   text-decoration: none;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
 .nb-btn:hover {
   border-color: var(--nb-accent);
+  color: var(--nb-accent);
+}
+
+.nb-btn:active {
+  transform: translateY(0.5px);
 }
 
 .nb-btn:disabled {
@@ -256,6 +406,8 @@ h2 {
 
 .nb-btn--primary:hover {
   background: var(--nb-accent-hover);
+  border-color: var(--nb-accent-hover);
+  color: var(--nb-on-accent);
 }
 
 .nb-btn--danger {
@@ -263,22 +415,30 @@ h2 {
   border-color: var(--nb-danger);
 }
 
+.nb-btn--danger:hover {
+  background: var(--nb-danger-bg);
+  color: var(--nb-danger);
+}
+
 .nb-btn--small {
-  padding: 0.2rem 0.55rem;
-  font-size: 0.8rem;
+  min-height: 1.5rem;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
 }
 
 /* ------------------------------------------------------------- avis / toasts */
 
 .nb-notice {
-  border-radius: var(--nb-radius);
-  padding: 0.6rem 0.8rem;
-  margin: 0.5rem 0;
-  font-size: 0.9rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
   border: 1px solid var(--nb-border);
   background: var(--nb-surface);
 }
 
+/* Les avis ne sont JAMAIS portés par la couleur seule : texte explicite +
+   bordure + (le cas échéant) icône — ici le texte suffit (WCAG 1.4.1). */
 .nb-notice--error {
   background: var(--nb-danger-bg);
   border-color: var(--nb-danger);
@@ -299,25 +459,34 @@ h2 {
 
 .nb-toasts {
   position: fixed;
-  bottom: 1rem;
-  right: 1rem;
+  bottom: var(--space-4);
+  right: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  z-index: 1000;
-  max-width: 380px;
+  gap: var(--space-2);
+  z-index: var(--z-toast);
+  max-width: 24rem;
 }
 
 .nb-toast {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: flex-start;
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   border: 1px solid var(--nb-danger);
   background: var(--nb-danger-bg);
   color: var(--nb-danger);
-  padding: 0.6rem 0.8rem;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  padding: var(--space-2) var(--space-3);
+  box-shadow: var(--shadow-md);
+  /* Entrée : opacity + transform uniquement (composited), ≤ 300ms. */
+  animation: nb-toast-in var(--motion-normal) var(--ease-out);
+}
+
+@keyframes nb-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
 }
 
 .nb-toast button {
@@ -327,12 +496,14 @@ h2 {
   color: inherit;
   cursor: pointer;
   font: inherit;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
 }
 
 .nb-spinner-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .nb-spinner {
@@ -360,17 +531,22 @@ h2 {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .nb-doc-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.nb-doc-item:hover {
+  border-color: var(--nb-border-strong);
 }
 
 .nb-doc-item a {
@@ -383,7 +559,7 @@ h2 {
 .nb-doc-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.75rem;
+  gap: var(--space-3);
   align-items: stretch;
   /* La page document est un flex column verrouillé sur le viewport :
      la grille remplit l'espace restant, chaque bloc scrolle en interne. */
@@ -396,7 +572,7 @@ h2 {
    grille 2 colonnes par défaut. Sous 900px, la media query responsive
    redéfinit `.nb-doc-layout` APRÈS cette règle : empilement single-colonne. */
 .nb-doc-layout--tree {
-  grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* Panneau « Arborescence » : même language visuel que les blocs (.nb-pane),
@@ -408,21 +584,21 @@ h2 {
   overflow-y: auto;
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  padding: 0.5rem;
-  font-size: 0.9rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  font-size: var(--text-sm);
 }
 
 .nb-tree-root {
-  padding: 0.1rem 0.25rem 0.4rem;
+  padding: 0 var(--space-1) var(--space-2);
 }
 
 .nb-tree-children {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
-  margin-left: 0.35rem;
-  padding-left: 0.7rem;
+  gap: var(--space-2);
+  margin-left: var(--space-1);
+  padding-left: var(--space-2);
   border-left: 1px solid var(--nb-border); /* filet d'imbrication sous « Projet » */
 }
 
@@ -432,12 +608,12 @@ h2 {
 }
 
 .nb-tree-section h3 {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--nb-text-muted);
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
 }
 
 .nb-tree-list {
@@ -446,33 +622,34 @@ h2 {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .nb-tree-empty {
   color: var(--nb-text-muted);
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   font-style: italic;
-  padding: 0.1rem 0.3rem;
+  padding: var(--space-1) var(--space-2);
 }
 
 /* Ligne document : bouton texte pleine largeur, troncature, surlignage du
-   document courant (aria-current="page"). */
+   document courant (aria-current="page"). Cible ≥ 24px (padding d'échelle). */
 .nb-tree-doc {
   display: block;
   width: 100%;
   text-align: left;
   background: none;
   border: 0;
-  border-radius: var(--nb-radius);
-  padding: 0.2rem 0.4rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--nb-accent);
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tree-doc:hover {
@@ -487,11 +664,12 @@ h2 {
 
 /* Ligne document : bouton de navigation + bouton « renommer » (✎, discret,
    visible au survol de la ligne — brief utilisateur 2026-12-17 : le
-   renommage vit dans l'arborescence, plus dans l'en-tête d'édition). */
+   renommage vit dans l'arborescence, plus dans l'en-tête d'édition).
+   Le bouton reste TOUJOURS atteignable au clavier (:focus-visible). */
 .nb-tree-doc-row {
   display: flex;
   align-items: center;
-  gap: 0.15rem;
+  gap: var(--space-1);
 }
 
 .nb-tree-doc-row .nb-tree-doc {
@@ -501,14 +679,19 @@ h2 {
 
 .nb-tree-rename-btn {
   flex: none;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
   background: none;
   border: 0;
-  border-radius: var(--nb-radius);
-  padding: 0.1rem 0.3rem;
-  font-size: 0.75rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+  font-size: var(--text-xs);
   color: var(--nb-text-muted);
   cursor: pointer;
   opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tree-doc-row:hover .nb-tree-rename-btn,
@@ -525,19 +708,19 @@ h2 {
 .nb-tree-rename {
   width: 100%;
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--nb-text);
   background: var(--nb-surface);
   border: 1px solid var(--nb-accent);
-  border-radius: var(--nb-radius);
-  padding: 0.15rem 0.35rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
 }
 
 /* Ligne image : vignette + nom + mémo (mime · taille) + bouton « copier ». */
 .nb-tree-img-row {
   display: flex;
   align-items: center;
-  gap: 0.2rem;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -546,15 +729,16 @@ h2 {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-2);
   background: none;
   border: 0;
-  border-radius: var(--nb-radius);
-  padding: 0.2rem 0.3rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
   font: inherit;
   text-align: left;
   color: var(--nb-text);
   cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tree-img:hover {
@@ -562,10 +746,10 @@ h2 {
 }
 
 .nb-tree-thumb {
-  width: 32px;
-  height: 32px;
+  width: 2rem;
+  height: 2rem;
   object-fit: cover;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--nb-border);
   flex-shrink: 0;
 }
@@ -581,27 +765,32 @@ h2 {
 }
 
 .nb-tree-img-name {
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .nb-tree-img-meta {
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   color: var(--nb-text-muted);
 }
 
 /* Bouton « copier le markdown » : discret (fantôme), par ligne. */
 .nb-tree-copy {
   flex-shrink: 0;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
   background: none;
   border: 1px solid transparent;
-  border-radius: var(--nb-radius);
-  padding: 0.1rem 0.3rem;
-  font-size: 0.7rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
   color: var(--nb-text-muted);
   cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tree-copy:hover {
@@ -614,7 +803,7 @@ h2 {
   flex-direction: column;
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   overflow: hidden;
   min-height: 0;
 }
@@ -622,11 +811,11 @@ h2 {
 .nb-pane-header {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.6rem;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--nb-border);
   background: var(--nb-bg);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .nb-pane-header .nb-spacer {
@@ -642,18 +831,22 @@ h2 {
 
 .nb-tabs {
   display: inline-flex;
-  gap: 0.25rem;
+  gap: var(--space-1);
 }
 
 .nb-tab {
   font: inherit;
-  font-size: 0.8rem;
-  padding: 0.15rem 0.6rem;
+  font-size: var(--text-sm);
+  min-height: 1.5rem;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid transparent;
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   background: none;
   color: var(--nb-text-muted);
   cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tab[aria-pressed='true'] {
@@ -681,7 +874,7 @@ h2 {
 .nb-cursor {
   position: relative;
   display: inline;
-  border-left: 2px solid var(--nb-cursor-color, #888);
+  border-left: 2px solid var(--nb-cursor-color, var(--nb-text-muted));
   margin-left: -1px;
 }
 
@@ -696,19 +889,19 @@ h2 {
   z-index: 5;
   font-family: var(--nb-font);
   font-style: normal;
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   line-height: 1.2;
   padding: 0 0.3em;
-  border-radius: 3px 3px 3px 0;
-  background: var(--nb-cursor-color, #888);
-  color: #fff;
+  border-radius: var(--radius-sm) var(--radius-sm) var(--radius-sm) 0;
+  background: var(--nb-cursor-color, var(--nb-text-muted));
+  color: var(--nb-on-cursor);
   white-space: nowrap;
   user-select: none;
   pointer-events: none;
 }
 
 .nb-cursor-selection {
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* Le label hover du plugin intégré y-codemirror est remplacé par notre
@@ -728,29 +921,29 @@ h2 {
   height: 100%;
   min-height: 300px;
   border: none;
-  background: #fff;
+  background: var(--nb-paper);
   display: block;
 }
 
 .preview-empty {
-  padding: 2rem 1rem;
+  padding: var(--space-6) var(--space-4);
   text-align: center;
   color: var(--nb-text-muted);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
 }
 
 .nb-pdf-host {
-  padding: 0.75rem;
+  padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-3);
   align-items: center;
   background: var(--nb-pdf-host-bg);
 }
 
 .nb-pdf-page {
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  background: var(--nb-paper);
+  box-shadow: var(--shadow-md);
 }
 
 /* ------------------------------------------------------------- partages */
@@ -758,23 +951,23 @@ h2 {
 .nb-share-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.55rem 0.75rem;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   background: var(--nb-surface);
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
   flex-wrap: wrap;
 }
 
 .nb-token-box {
   font-family: var(--nb-font-mono);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   word-break: break-all;
   background: var(--nb-bg);
   border: 1px dashed var(--nb-border-strong);
-  border-radius: var(--nb-radius);
-  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
 }
 
 /* ------------------------------------------------------------- guest */
@@ -782,9 +975,9 @@ h2 {
 .nb-guest-banner {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.75rem;
-  font-size: 0.85rem;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
   background: var(--nb-warn-bg);
   border-bottom: 1px solid var(--nb-warn-border);
   color: var(--nb-warn-text);
@@ -797,8 +990,15 @@ h2 {
 .nb-overlay {
   position: fixed;
   inset: 0;
-  background: color-mix(in srgb, var(--nb-text) 30%, transparent);
-  z-index: 40;
+  background: color-mix(in oklch, var(--nb-text) 35%, transparent);
+  z-index: var(--z-drawer);
+  animation: nb-fade-in var(--motion-normal) var(--ease-out);
+}
+
+@keyframes nb-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .nb-drawer {
@@ -806,63 +1006,72 @@ h2 {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(430px, 94vw);
+  width: min(27rem, 94vw);
   display: flex;
   flex-direction: column;
   background: var(--nb-surface);
   border-left: 1px solid var(--nb-border);
-  box-shadow: -8px 0 24px color-mix(in srgb, var(--nb-text) 18%, transparent);
-  z-index: 41;
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-modal);
+  /* Entrée : glissement + fondu (transform/opacity uniquement). */
+  animation: nb-drawer-in var(--motion-normal) var(--ease-out);
+}
+
+@keyframes nb-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--space-3));
+  }
 }
 
 .nb-drawer-header {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 0.9rem;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--nb-border);
 }
 
 .nb-drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 0.9rem;
+  padding: var(--space-4);
 }
 
 .nb-drawer-footer {
   display: flex;
-  gap: 0.5rem;
-  padding: 0.6rem 0.9rem;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--nb-border);
 }
 
 .nb-drawer-hint {
-  margin: 0 0 0.9rem;
+  margin: 0 0 var(--space-4);
 }
 
 /* Groupes de champs sobres (fieldset natif, pas de chrome supplémentaire). */
 .nb-drawer fieldset,
 .nb-dialog fieldset {
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  margin: 0 0 1rem;
-  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
 }
 
 .nb-drawer legend,
 .nb-dialog legend {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--nb-text-muted);
-  padding: 0 0.3rem;
+  padding: 0 var(--space-1);
 }
 
 .nb-field--check label {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-2);
   font-weight: 500;
 }
 
@@ -874,15 +1083,15 @@ h2 {
 .nb-accent-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .nb-accent-row input[type='color'] {
   width: 2.4rem;
   height: 2.1rem;
-  padding: 0.1rem;
+  padding: var(--space-1);
   border: 1px solid var(--nb-border-strong);
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
   background: var(--nb-surface);
 }
 
@@ -896,50 +1105,62 @@ h2 {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: min(480px, 94vw);
+  width: min(30rem, 94vw);
   max-height: 88dvh;
   display: flex;
   flex-direction: column;
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--nb-text) 22%, transparent);
-  z-index: 41;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-modal);
+  animation: nb-dialog-in var(--motion-normal) var(--ease-out);
+}
+
+@keyframes nb-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
 }
 
 .nb-dialog-body {
   overflow-y: auto;
-  padding: 0.9rem;
+  padding: var(--space-4);
 }
 
 .nb-image-preview {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  margin-top: 0.6rem;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
 }
 
 .nb-image-preview img {
-  max-width: 96px;
-  max-height: 96px;
+  max-width: 6rem;
+  max-height: 6rem;
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
+  border-radius: var(--radius-md);
 }
 
 /* ------------------------------------------------------------- responsive */
 
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   /* Blocs empilés : la zone de contenu de la page document scrolle en
      interne (sous le topbar et la barre de titre), chaque bloc garde son
      scroll propre. La coque, elle, reste verrouillée. */
   .nb-doc-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(340px, 1fr) minmax(340px, 1fr);
+    grid-template-rows: minmax(21rem, 1fr) minmax(21rem, 1fr);
     overflow-y: auto;
   }
 
   .nb-doc-layout .nb-pane {
-    min-height: 340px;
+    min-height: 21rem;
   }
 
   /* Panneau arborescence : empilé comme les blocs, hauteur bornée. */
@@ -947,6 +1168,23 @@ h2 {
     max-height: 40vh;
   }
 }
+
+/* Cibles tactiles ≥ 44px (WCAG 2.5.5 / 2.5.8) sur pointeurs grossiers. */
+@media (pointer: coarse) {
+  .nb-btn,
+  .nb-tab,
+  .nb-tree-doc,
+  .nb-tree-img {
+    min-height: 2.75rem;
+  }
+
+  .nb-tree-rename-btn,
+  .nb-tree-copy {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
 /* ------------------------------------------------- projets (décision D16) */
 
 /* « Mes Projets » (/dashboard) : liste des conteneurs de documents — même
@@ -957,17 +1195,22 @@ h2 {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .nb-project-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
   background: var(--nb-surface);
   border: 1px solid var(--nb-border);
-  border-radius: var(--nb-radius);
-  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.nb-project-item:hover {
+  border-color: var(--nb-border-strong);
 }
 
 .nb-project-item a {
@@ -977,7 +1220,7 @@ h2 {
 
 /* Mémo d'une ligne de projet : nombre de documents + date de modification. */
 .nb-project-meta {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
@@ -986,11 +1229,40 @@ h2 {
   font: inherit;
   font-weight: 600;
   border: 1px solid var(--nb-border-strong);
-  border-radius: var(--nb-radius);
-  padding: 0.2rem 0.4rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
   background: var(--nb-surface);
   color: inherit;
-  min-width: 200px;
+  min-width: 12.5rem;
 }
 
+/* ------------------------------------------------- motion réduit + contrastes forcé */
 
+/* `prefers-reduced-motion` : les déplacements laissent la place à un
+   feedback d'opacité instantané — le retour utilisateur est CONSERVÉ. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Mode contrastes forcé (Windows High Contrast) : on s'appuie sur les
+   couleurs système, jamais sur des fonds seuls. */
+@media (forced-colors: active) {
+  .nb-btn--primary {
+    border: 1px solid ButtonText;
+  }
+
+  .nb-tab[aria-pressed='true'] {
+    border-color: Highlight;
+  }
+
+  .nb-tree-doc[aria-current='page'] {
+    outline: 1px solid Highlight;
+  }
+}

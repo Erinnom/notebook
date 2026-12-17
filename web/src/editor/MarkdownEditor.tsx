@@ -174,14 +174,17 @@ const lightEditorTheme = EditorView.theme({
  * celles du thème clair (voir editor/markdown.ts) ; seules les valeurs de
  * couleurs changent.
  */
-const VIM_BG = '#101216';
-const VIM_FG = '#d6d6d4';
-const VIM_MUTED = '#6e7681';
-const VIM_HEADING = '#5fafd7';
-const VIM_EMPH = '#d7d787';
-const VIM_CODE = '#d7875f';
-const VIM_LINK = '#87afff';
-const VIM_COMMENT = '#87af87';
+/* Palette via les tokens `--nb-vim-*` de styles.css (refonte design
+   2026-12-17 : tokens avant pixels — aucune couleur littérale dans les
+   composants). */
+const VIM_BG = 'var(--nb-vim-bg)';
+const VIM_FG = 'var(--nb-vim-fg)';
+const VIM_MUTED = 'var(--nb-vim-muted)';
+const VIM_HEADING = 'var(--nb-vim-heading)';
+const VIM_EMPH = 'var(--nb-vim-emph)';
+const VIM_CODE = 'var(--nb-vim-code)';
+const VIM_LINK = 'var(--nb-vim-link)';
+const VIM_COMMENT = 'var(--nb-vim-comment)';
 
 const darkEditorTheme = EditorView.theme({
   '&': {
@@ -205,10 +208,10 @@ const darkEditorTheme = EditorView.theme({
     padding: '0',
   },
   '.cm-selectionBackground': {
-    backgroundColor: '#2b3d54',
+    backgroundColor: 'var(--nb-vim-selection)',
   },
   '& ::selection': {
-    backgroundColor: '#2b3d54',
+    backgroundColor: 'var(--nb-vim-selection)',
   },
   // Ligne active : pas de surlignage (vim ne le fait pas).
   '.cm-activeLine': {
@@ -219,7 +222,7 @@ const darkEditorTheme = EditorView.theme({
   },
   '.cm-gutters': {
     backgroundColor: VIM_BG,
-    borderRight: '1px solid #21262e',
+    borderRight: '1px solid var(--nb-vim-gutter-border)',
     color: VIM_MUTED,
     fontSize: '0.75rem',
   },
@@ -233,7 +236,7 @@ const darkEditorTheme = EditorView.theme({
     fontWeight: '700',
   },
   '.nb-md-strong': {
-    color: '#ffffff',
+    color: 'var(--nb-vim-strong)',
     fontWeight: '700',
   },
   '.nb-md-emphasis': {

@@ -171,15 +171,18 @@ describe('MarkdownEditor — thème éditeur', () => {
     return { ...render(<MarkdownEditor ytext={bundle.ytext} awareness={bundle.awareness} />), bundle };
   }
 
-  it('thème clair : éditeur simple (data-editor-theme="light", pas de fond vim)', () => {
+  it('thème clair : éditeur simple (data-editor-theme="light", pas de palette vim)', () => {
     const { container } = renderEditor();
     const host = container.querySelector('.nb-editor-host');
     expect(host?.getAttribute('data-editor-theme')).toBe('light');
     const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
-    expect(styles).not.toContain('#101216');
+    expect(styles).not.toContain('--nb-vim-bg');
   });
 
-  it('thème sombre : thème « vim » (fond #101216 injecté)', () => {
+  it('thème sombre : thème « vim » (palette via les tokens --nb-vim-*)', () => {
+    // Refonte design 2026-12-17 : plus de couleurs littérales dans le
+    // composant — le thème vim consomme les tokens `--nb-vim-*` de
+    // styles.css (tokens avant pixels).
     act(() => {
       setTheme('dark');
     });
@@ -187,7 +190,7 @@ describe('MarkdownEditor — thème éditeur', () => {
     const host = container.querySelector('.nb-editor-host');
     expect(host?.getAttribute('data-editor-theme')).toBe('dark');
     const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
-    expect(styles).toContain('#101216');
+    expect(styles).toContain('var(--nb-vim-bg)');
   });
 
   it('bascule du thème app → l\'éditeur suit (vue recréée avec l\'autre thème)', () => {
@@ -213,7 +216,7 @@ describe('MarkdownEditor — thème éditeur', () => {
     });
     renderEditor();
     const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
-    expect(styles).toMatch(/\.cm-cursor[^}]*#d6d6d4/i);
+    expect(styles).toMatch(/\.cm-cursor[^}]*var\(--nb-vim-fg\)/i);
     expect(styles).toContain('.nb-md-fenced .nb-md-code');
   });
 

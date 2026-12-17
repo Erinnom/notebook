@@ -2,9 +2,15 @@
  * Coque applicative : barre supérieure + zone de contenu (<Outlet/>).
  * La barre affiche l'utilisateur courant et sa déconnexion ; les pages
  * publiques (invité `/s/:token`) rendent la même coque sans session.
+ *
+ * Accessibilité (refonte design 2026-12-17) : lien d'évitement en premier
+ * élément focusable (WCAG 2.4.1) et focus déplacé vers la zone de contenu à
+ * chaque changement de route (SPA : sinon le focus reste sur l'élément qui
+ * a déclenché la navigation, souvent démonté).
  */
 
-import { Link, Outlet, useNavigate } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { useAuth } from '../auth';
 import { ThemeToggle } from './ThemeToggle';
@@ -12,6 +18,18 @@ import { ThemeToggle } from './ThemeToggle';
 export function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const firstRender = useRef(true);
+
+  // Focus « SPA » : au changement de pathname, déplacer le focus vers le
+  // contenu principal (premier rendu exclu : ne pas voler le focus initial).
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    document.getElementById('contenu')?.focus({ preventScroll: true });
+  }, [location.pathname]);
 
   const handleLogout = async (): Promise<void> => {
     await logout();
@@ -20,6 +38,9 @@ export function AppShell() {
 
   return (
     <div className="nb-app">
+      <a className="nb-skip-link" href="#contenu">
+        Aller au contenu
+      </a>
       <header className="nb-topbar">
         <Link to={user ? '/dashboard' : '/'} className="nb-brand">
           Notebook
@@ -41,8 +62,8 @@ export function AppShell() {
       </header>
       {/* Zone de contenu : second enfant flex de la coque — remplit l'espace
           sous le topbar et porte le scroll interne des pages (la coque, elle,
-          ne scrolle pas). */}
-      <div className="nb-app-content">
+          ne scrolle pas). Cible du lien d'évitement (#contenu). */}
+      <div className="nb-app-content" id="contenu" tabIndex={-1}>
         <Outlet />
       </div>
     </div>
