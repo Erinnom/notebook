@@ -397,11 +397,12 @@ paths:
       description: |
         Images du document, tri stable par création croissante. Gardes :
         session **propriétaire** (404 si le document est inconnu ou étranger,
-        comme `GET /api/documents/{id}`) OU jeton de partage **ACTIF** sur ce
-        document en rôle `read` OU `write` (`X-Share-Token` — même extension
-        minimale que `uploadAsset`, élargie au rôle lecture : un lecteur doit
-        voir les images, l'aperçu les affiche déjà). 401 sans session ni
-        jeton ; 403 jeton inactif (révoqué/expiré) ou étranger au document.
+        comme `GET /api/documents/{id}`) OU jeton de partage **ACTIF** dont le
+        PROJET contient ce document, en rôle `read` OU `write` (décision D17 —
+        `X-Share-Token` ; même extension minimale que `uploadAsset`, élargie au
+        rôle lecture : un lecteur doit voir les images, l'aperçu les affiche
+        déjà). 401 sans session ni jeton ; 403 jeton inactif (révoqué/expiré)
+        ou dont le projet ne contient pas le document.
       security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
       responses:
         "200":
@@ -480,13 +481,16 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---------------------------------------------------------------- shares
-  /api/documents/{id}/shares:
+  # Décision D17 : le partage porte le PROJET — le lien ouvre tous les
+  # documents du projet, présents et à venir (rétrocompat : les liens hérités
+  # ont été rétro-migrés au projet de leur document, migration 003).
+  /api/projects/{id}/shares:
     parameters:
-      - $ref: "#/components/parameters/DocId"
+      - $ref: "#/components/parameters/ProjectId"
     get:
       tags: [shares]
       operationId: listShares
-      summary: Lister les liens de partage d'un document
+      summary: Lister les liens de partage d'un projet
       security: [{ sessionCookie: [] }]
       responses:
         "200":
@@ -496,11 +500,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Share" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [shares]
       operationId: createShare
-      summary: Créer un lien de partage (jeton retourné une seule fois)
+      summary: Créer un lien de partage du projet (jeton retourné une seule fois)
       security: [{ sessionCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
@@ -531,11 +535,15 @@ paths:
                       token: { type: string, description: Jeton en clair, affiché une fois }
                       url: { type: string, example: "https://notebook.example/s/AbC...43car" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: Projet introuvable ou d'un autre propriétaire
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
-  /api/documents/{id}/shares/{shareId}:
+  /api/projects/{id}/shares/{shareId}:
     parameters:
-      - $ref: "#/components/parameters/DocId"
+      - $ref: "#/components/parameters/ProjectId"
       - name: shareId
         in: path
         required: true
@@ -549,7 +557,6 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "204": { description: Révoqué }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---------------------------------------------------------------- render (user)
@@ -673,16 +680,29 @@ paths:
       security: []
       responses:
         "200":
-          description: Partage valide
+          description: >-
+            Partage valide (décision D17) : résolution au PROJET — tous les
+            documents du projet sont listés (tri `updatedAt` décroissant, le
+            premier est celui que le client ouvre) ; les documents créés
+            ensuite sont accessibles sans re-authentification.
           content:
             application/json:
               schema:
                 type: object
-                required: [documentId, title, role]
+                required: [projectId, projectName, role, documents]
                 properties:
-                  documentId: { type: string, format: uuid }
-                  title: { type: string }
+                  projectId: { type: string, format: uuid }
+                  projectName: { type: string }
                   role: { type: string, enum: [read, write] }
+                  documents:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, updatedAt]
+                      properties:
+                        id: { type: string, format: uuid }
+                        title: { type: string }
+                        updatedAt: { type: string, format: date-time }
                   expiresAt: { type: string, format: date-time, nullable: true }
         "404": { $ref: "#/components/responses/NotFound" }
         "410":
@@ -699,6 +719,10 @@ paths:
       tags: [guest]
       operationId: guestRender
       summary: Rendu pour un invité (même contrat que le rendu utilisateur)
+      description: |
+        Décision D17 : le `documentId` facultatif du corps désigne le document
+        ouvert (doit appartenir au projet partagé — sinon 403 ; inconnu — 404) ;
+        absent, le document le plus récemment modifié du projet est rendu.
       security: []
       requestBody:
         required: true
@@ -712,6 +736,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RenderAccepted" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "410": { $ref: "#/components/responses/Gone" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
 
@@ -764,7 +790,7 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
         "404":
-          description: Tâche introuvable, d'un autre document, résultat absent ou nom de fichier invalide
+          description: Tâche introuvable, d'un autre projet partagé, résultat absent ou nom de fichier invalide
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -919,7 +945,9 @@ components:
               format: uuid
               nullable: true
               description: Projet de rattachement (décision D16) — `null` uniquement pour des données antérieures à la migration 002 non rattachées.
-            shareCount: { type: integer }
+            shareCount:
+              type: integer
+              description: Nombre de liens de partage ACTIFS du PROJET du document (décision D17).
             latestPdfJobId: { type: string, format: uuid, nullable: true }
 
     Asset:
@@ -946,10 +974,11 @@ components:
 
     Share:
       type: object
-      required: [id, documentId, role, createdAt]
+      description: "Lien de partage — décision D17, porté par le PROJET (tous ses documents, présents et à venir)."
+      required: [id, projectId, role, createdAt]
       properties:
         id: { type: string, format: uuid }
-        documentId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
         role: { type: string, enum: [read, write] }
         expiresAt: { type: string, format: date-time, nullable: true }
         revokedAt: { type: string, format: date-time, nullable: true }
@@ -969,6 +998,14 @@ components:
           type: string
           maxLength: 64
           description: Pseudo invité (tracé dans les métriques de rendu, optionnel)
+        documentId:
+          type: string
+          format: uuid
+          description: >-
+            Décision D17 (rendu invité `/api/s/{token}/render` uniquement) :
+            document ouvert à rendre ; doit appartenir au projet partagé —
+            absent → le document le plus récemment modifié du projet ;
+            hors projet → 403.
 
     RenderAccepted:
       type: object

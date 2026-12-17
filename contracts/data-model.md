@@ -52,7 +52,7 @@ CREATE INDEX documents_owner_idx ON documents (owner_id) WHERE deleted_at IS NUL
 
 CREATE TABLE shares (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  document_id  uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  project_id   uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,  -- D17 : le partage porte le PROJET (tous ses documents)
   created_by   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash   bytea NOT NULL,                -- SHA-256 du jeton URL (≥ 128 bits d'entropie)
   role         text NOT NULL CHECK (role IN ('read', 'write')),
@@ -62,7 +62,7 @@ CREATE TABLE shares (
   last_used_at timestamptz
 );
 CREATE UNIQUE INDEX shares_token_hash_key ON shares (token_hash);
-CREATE INDEX shares_document_idx ON shares (document_id);
+CREATE INDEX shares_project_idx ON shares (project_id);
 
 CREATE TABLE assets (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -133,6 +133,35 @@ UPDATE documents d
   FROM (SELECT DISTINCT ON (owner_id) id, owner_id FROM projects
          ORDER BY owner_id, created_at ASC, id ASC) p
  WHERE d.project_id IS NULL AND p.owner_id = d.owner_id;
+
+-- 003_share_project.sql -------------------------------------------------------
+-- Décision D17 : le partage porte le PROJET. `shares.project_id` (FK projects,
+-- ON DELETE CASCADE) remplace `shares.document_id`. Migration en trois temps,
+-- idempotente (rejouable — gardes `IF NOT EXISTS` + bloc conditionnel) :
+--
+--  1. ajout de `project_id` NULLABLE puis rétro-migration depuis le document
+--     pointé (document.project_id ; à défaut le projet le plus ancien du
+--     propriétaire — même repli que 002) ;
+--  2. DÉDUPLICATION au plus grossier PAR PROJET : les partages convergent vers
+--     un seul lien par projet — le PLUS RÉCENT est conservé (created_at
+--     décroissant ; à égalité last_used_at puis id, résultat déterministe) ;
+--     les autres sont supprimés (jetons révoqués de fait) ;
+--  3. `project_id` NOT NULL, `shares_project_idx`, suppression de
+--     `document_id` (cascade assurée par projects ON DELETE CASCADE +
+--     réaffectation des documents ET des shares à la suppression d'un projet).
+
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id) ON DELETE CASCADE;
+-- (rétro-migration conditionnée à la présence de `document_id` — voir le
+-- fichier server/migrations/003_share_project.sql)
+DELETE FROM shares
+ WHERE id NOT IN (
+   SELECT DISTINCT ON (project_id) id FROM shares
+    ORDER BY project_id, created_at DESC, COALESCE(last_used_at, to_timestamp(0)) DESC, id DESC
+ );
+ALTER TABLE shares ALTER COLUMN project_id SET NOT NULL;
+CREATE INDEX IF NOT EXISTS shares_project_idx ON shares (project_id);
+DROP INDEX IF EXISTS shares_document_idx;
+ALTER TABLE shares DROP COLUMN IF EXISTS document_id;
 ```
 
 ## 2. Règles d'usage
@@ -165,15 +194,22 @@ UPDATE documents d
 
 ### 2.3 Partages
 
+- **Décision D17** : un lien de partage porte le **PROJET** — il ouvre tous les
+  documents du projet, présents et à venir (rétro-migration `document_id →
+  project_id` par la migration 003 ; déduplication au plus grossier par projet,
+  en cas de divergence le lien le plus récent est conservé).
 - Création : le server génère 32 octets aléatoires (`crypto.randomBytes`), encode le
   jeton URL en base64url (43 caractères), stocke `SHA-256(jeton)`. Le jeton en clair
   n'apparaît qu'une fois dans la réponse (jamais en base, jamais en log).
 - Résolution (invité) : `SHA-256(jeton)` → ligne `shares` ; refus si `revoked_at`
-  est non NULL ou `expires_at < now()`. `last_used_at` mis à jour (au plus 1/minute
-  par share pour éviter les écritures folles).
-- Un même document peut porter plusieurs liens (rôles/expirations différents).
-- La révocation (`revoked_at = now()`) est immédiate : les connexions WS sont coupées
-  via `beforeHandleMessage` (relecture du contexte) — voir protocole WS §Révocation.
+  est non NULL ou `expires_at < now()`. La résolution renvoie le projet et la
+  liste de TOUS ses documents (tri `updated_at DESC`). `last_used_at` mis à jour
+  (au plus 1/minute par share pour éviter les écritures folles).
+- Un même projet peut porter plusieurs liens (rôles/expirations différents) ;
+  la limite (50 liens actifs par projet) s'applique par projet.
+- La révocation (`revoked_at = now()`) est immédiate et porte sur TOUT le projet :
+  les connexions WS sont coupées via `beforeHandleMessage` (relecture du contexte)
+  — voir protocole WS §Révocation.
 
 ### 2.4 Assets (images)
 

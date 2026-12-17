@@ -69,6 +69,25 @@ export async function findRenderJobById(pool: Pool, id: string): Promise<RenderJ
   return rows[0] ?? null;
 }
 
+/** Tâche de rendu dont le document appartient au projet donné (capacités
+ *  invité — décision D17 : le partage porte sur le projet). */
+export async function findRenderJobForProject(
+  pool: Pool,
+  id: string,
+  projectId: string,
+): Promise<RenderJobRow | null> {
+  const { rows } = await pool.query<RenderJobRow>(
+    `SELECT j.id, j.document_id, j.requested_by, j.format, j.status, j.source_hash,
+            j.result_path, j.error, j.timings_ms, j.page_count, j.created_at,
+            j.started_at, j.finished_at
+       FROM render_jobs j
+       JOIN documents d ON d.id = j.document_id
+      WHERE j.id = $1 AND d.project_id = $2`,
+    [id, projectId],
+  );
+  return rows[0] ?? null;
+}
+
 export async function markRunning(pool: Pool, id: string): Promise<void> {
   await pool.query(
     `UPDATE render_jobs SET status = 'running', started_at = now()

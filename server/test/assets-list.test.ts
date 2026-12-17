@@ -60,6 +60,31 @@ describe("GET /api/documents/:id/assets", () => {
     return res.json().id as string;
   }
 
+  /** Partage porté par le PROJET du document (décision D17). */
+  async function createShare(docId: string, role: "read" | "write") {
+    const doc = await apiCall(app, "GET", `/api/documents/${docId}`, { session: alice });
+    expect(doc.statusCode).toBe(200);
+    const res = await apiCall(app, "POST", `/api/projects/${doc.json().projectId}/shares`, {
+      session: alice,
+      body: { role },
+    });
+    expect(res.statusCode).toBe(201);
+    return res;
+  }
+
+  /** Nouveau projet + document dedans (pour tester l'appartenance projet). */
+  async function createProjectDoc(title: string): Promise<{ projectId: string; docId: string }> {
+    const project = await apiCall(app, "POST", "/api/projects", { session: alice, body: { name: title } });
+    expect(project.statusCode).toBe(201);
+    const projectId = project.json().id as string;
+    const doc = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title, projectId },
+    });
+    expect(doc.statusCode).toBe(201);
+    return { projectId, docId: doc.json().id as string };
+  }
+
   it("propriétaire → 200 + contenu (tri création croissant, champs du contrat)", async () => {
     const docId = await createDoc("Doc listing");
     const firstId = await uploadPng(docId, "premiere.png");
@@ -93,11 +118,7 @@ describe("GET /api/documents/:id/assets", () => {
   it("partage read → 200 (un lecteur voit les images)", async () => {
     const docId = await createDoc("Doc partagé lecture");
     await uploadPng(docId, "lecture.png");
-    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
-    expect(share.statusCode).toBe(201);
+    const share = await createShare(docId, "read");
 
     const res = await apiCall(app, "GET", `/api/documents/${docId}/assets`, {
       headers: { "x-share-token": share.json().token as string },
@@ -111,11 +132,7 @@ describe("GET /api/documents/:id/assets", () => {
   it("partage write → 200", async () => {
     const docId = await createDoc("Doc partagé écriture");
     await uploadPng(docId, "ecriture.png");
-    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
-      session: alice,
-      body: { role: "write" },
-    });
-    expect(share.statusCode).toBe(201);
+    const share = await createShare(docId, "write");
 
     const res = await apiCall(app, "GET", `/api/documents/${docId}/assets`, {
       headers: { "x-share-token": share.json().token as string },
@@ -132,20 +149,31 @@ describe("GET /api/documents/:id/assets", () => {
     expect(res.json().error.code).toBe("unauthorized");
   });
 
-  it("jeton d'un AUTRE document → 403 ; jeton malformed → 403", async () => {
+  it("jeton d'un AUTRE projet → 403 ; même projet → 200 ; jeton malformed → 403", async () => {
     const docA = await createDoc("Doc A");
-    const docB = await createDoc("Doc B");
     await uploadPng(docA, "a.png");
-    await uploadPng(docB, "b.png");
+    // Doc B dans un AUTRE projet : le partage porté par le projet de B ne
+    // donne pas accès aux images de A (décision D17).
+    const b = await createProjectDoc("Projet B");
+    await uploadPng(b.docId, "b.png");
 
-    const shareB = await apiCall(app, "POST", `/api/documents/${docB}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
+    const shareB = await createShare(b.docId, "read");
     const foreign = await apiCall(app, "GET", `/api/documents/${docA}/assets`, {
       headers: { "x-share-token": shareB.json().token as string },
     });
     expect(foreign.statusCode).toBe(403);
+
+    // Un AUTRE document du MÊME projet que le partage → accès (D17).
+    const docC = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc C même projet", projectId: b.projectId },
+    });
+    expect(docC.statusCode).toBe(201);
+    await uploadPng(docC.json().id as string, "c.png");
+    const sameProject = await apiCall(app, "GET", `/api/documents/${docC.json().id}/assets`, {
+      headers: { "x-share-token": shareB.json().token as string },
+    });
+    expect(sameProject.statusCode).toBe(200);
 
     const malformed = await apiCall(app, "GET", `/api/documents/${docA}/assets`, {
       headers: { "x-share-token": "pas-un-jeton-43" },

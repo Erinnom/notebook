@@ -58,18 +58,20 @@ standard). Logique **exclusive** :
 ```text
 SI token non vide (invité) :
   1. share = SELECT ... WHERE token_hash = SHA-256(token)
-  2. SI absent OU revoked_at NOT NULL OU expires_at < now() OU share.document_id ≠ documentName
+  2. SI absent OU revoked_at NOT NULL OU expires_at < now()
        → throw (connexion rejetée, code 4401)
-  3. connection.readOnly = (share.role = 'read')
-  4. pseudo invité : requestParameters.get("pseudo") (1..64, nettoyé) — sinon "Invité"
-  5. return contexte { kind:"guest", shareId, actorPseudo: pseudo,
+  3. SI share.project_id ≠ document.project_id (document HORS projet, D17)
+       → throw (code 4403)
+  4. connection.readOnly = (share.role = 'read')
+  5. pseudo invité : requestParameters.get("pseudo") (1..64, nettoyé) — sinon "Invité"
+  6. return contexte { kind:"guest", shareId, actorPseudo: pseudo,
                        documentId, role: share.role, expiresAt: share.expires_at }
 
 SINON (utilisateur, cookie) :
   1. session = cookie "nb_session" → SHA-256 → SELECT sessions JOIN users
   2. SI absente/expirée → throw (4401)
   3. SI document.owner_id = session.user_id → role "owner", readOnly = false
-     SINON share active (même requête qu'above) sur ce document :
+     SINON partage ACTIF portant sur le PROJET du document (décision D17) :
         SI trouvé → role = share.role, readOnly = (role = 'read')
         SINON → throw (4403)
   4. return contexte { kind:"user", userId, actorPseudo: user.pseudo,
@@ -98,7 +100,7 @@ Trois garde-fous complémentaires, tous côté server :
    révoqué → `throw { reason: "share revoked or expired" }` avec code `4410` : la
    connexion est coupée. Coût : une lecture cache/DB toutes les 5 s par connexion
    active, jamais par message.
-2. **Révocation immédiate (push)** : `DELETE /api/documents/{id}/shares/{shareId}`
+2. **Révocation immédiate (push)** : `DELETE /api/projects/{id}/shares/{shareId}`
    marque `revoked_at` puis notifie le process server (canal Redis pub/sub
    `share:revoked:<shareId>` — le server est seul consommateur) et ferme les
    connexions dont le contexte porte ce `shareId`. Coupure en < 1 s sans attendre le

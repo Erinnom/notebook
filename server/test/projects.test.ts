@@ -12,6 +12,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import crypto from "node:crypto";
 import { runMigrations } from "../src/db/migrate.js";
 import {
   apiCall,
@@ -338,5 +339,86 @@ describe("couche projets", () => {
       [legacyUser],
     );
     expect(projectsAfter).toHaveLength(1); // pas de doublon.
+  });
+
+  /* ---------------------------------------------------- backfill 003 */
+
+  it("migration 003 : rétro-migration des partages + déduplication par projet", async () => {
+    await truncateAll(pool);
+
+    // État « pré-D17 » : un utilisateur, deux projets, des documents et des
+    // partages portés par DES DOCUMENTS (colonne document_id restaurée à la
+    // main — le schéma courant n'a plus que project_id).
+    const { rows: userRows } = await pool.query<{ id: string }>(
+      "INSERT INTO users (email, password_hash, pseudo) VALUES ($1, $2, $3) RETURNING id",
+      ["legacy-share@test.local", "hash-argon2id", "Legacy Share"],
+    );
+    const userId = userRows[0]!.id;
+    const { rows: projs } = await pool.query<{ id: string }>(
+      `INSERT INTO projects (owner_id, name, created_at) VALUES
+         ($1, 'Ancien', now() - interval '2 hours'),
+         ($1, 'Récent', now() - interval '1 hour')
+       RETURNING id`,
+      [userId],
+    );
+    const [p1, p2] = projs.map((p) => p.id);
+
+    const { rows: docs } = await pool.query<{ id: string; project_id: string | null }>(
+      `INSERT INTO documents (owner_id, title, project_id) VALUES
+         ($1, 'Doc A', $2),
+         ($1, 'Doc B', $2),
+         ($1, 'Doc C', NULL)`,
+      [userId, p1],
+    );
+    const [dA, dB, dC] = docs.map((d) => d.id);
+
+    await pool.query("ALTER TABLE shares ALTER COLUMN project_id DROP NOT NULL");
+    await pool.query(
+      "ALTER TABLE shares ADD COLUMN document_id uuid REFERENCES documents(id) ON DELETE CASCADE",
+    );
+    // Trois partages « par document » : deux sur le projet P1 (via dA et dB)
+    // et un sur un document SANS projet (dC → repli sur le projet le plus
+    // ancien, P1).
+    const { rows: shares } = await pool.query<{ id: string; created_at: Date }>(
+      `INSERT INTO shares (document_id, created_by, token_hash, role, created_at) VALUES
+         ($1, $2, $3, 'read', now() - interval '30 minutes'),
+         ($1, $2, $4, 'write', now() - interval '10 minutes'),
+         ($5, $2, $6, 'read', now() - interval '20 minutes')
+       RETURNING id, created_at`,
+      [
+        dA, userId, crypto.randomBytes(32), crypto.randomBytes(32),
+        dC, crypto.randomBytes(32),
+      ],
+    );
+    // Le plus récent par date de création explicite (ordre garanti).
+    const newestOnP1 = [...shares]
+      .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())
+      .at(-1)!.id; // créé il y a 10 minutes (doc dB).
+
+    // Rejeu de la migration 003 (journal retiré) : rétro-migration puis
+    // déduplication — il ne reste QUE le partage le plus récent par projet.
+    await pool.query("DELETE FROM schema_migrations WHERE version = $1", ["003_share_project"]);
+    const applied = await runMigrations(pool, MIGRATIONS_DIR);
+    expect(applied).toContain("003_share_project");
+
+    const { rows: remaining } = await pool.query<{ id: string; project_id: string }>(
+      "SELECT id, project_id FROM shares",
+    );
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.id).toBe(newestOnP1);
+    expect(remaining[0]!.project_id).toBe(p1); // rétro-migré (dC sans projet).
+    void p2; // aucun partage sur le projet récent.
+
+    // Le schéma a basculé : plus de document_id, project_id NOT NULL.
+    const { rows: cols } = await pool.query<{ column_name: string; is_nullable: string }>(
+      `SELECT column_name, is_nullable FROM information_schema.columns
+        WHERE table_name = 'shares' AND column_name IN ('document_id', 'project_id')`,
+    );
+    expect(cols.map((c) => c.column_name)).toEqual(["project_id"]);
+    expect(cols[0]!.is_nullable).toBe("NO");
+
+    // Idempotence : un second passage ne rejoue rien.
+    const again = await runMigrations(pool, MIGRATIONS_DIR);
+    expect(again).not.toContain("003_share_project");
   });
 });

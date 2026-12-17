@@ -29,7 +29,7 @@ import { detectImageMime } from "../lib/magic.js";
 import { sha256, tokenHash, uuid } from "../lib/ids.js";
 import { sanitizeFilename } from "../lib/sanitize.js";
 import { countAssets, createAsset, findAssetById, listAssetsByDocument, type AssetRow } from "../db/queries/assets.js";
-import { findShareByTokenHash, touchShareLastUsed } from "../db/queries/shares.js";
+import { findActiveShareForTokenAndDocument, touchShareLastUsed } from "../db/queries/shares.js";
 import { getDocument } from "../db/queries/documents.js";
 import { authenticateFromCookie } from "../auth/sessions.js";
 
@@ -77,8 +77,9 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   // `GET /api/documents/:id/assets` (openapi : listDocumentAssets) — images
   // du document, tri stable (création croissante). Gardes : session
   // propriétaire (404 si étranger, comme GET /api/documents/:id) OU jeton de
-  // partage ACTIF en rôle read/write sur ce document. Un lecteur voit les
-  // images (l'aperçu les affiche déjà) ; 401 sans session ni jeton.
+  // partage ACTIF portant sur le PROJET du document (décision D17). Un
+  // lecteur voit les images (l'aperçu les affiche déjà) ; 401 sans session
+  // ni jeton.
   app.get("/api/documents/:id/assets", async (request) => {
     const documentId = routeParams<{ id: string }>(request).id;
     const session = await authenticateFromCookie(pool, config, request);
@@ -89,13 +90,10 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       const token = typeof headerToken === "string" ? headerToken : undefined;
       if (!token) throw unauthorized("Session ou jeton de partage requis");
       if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
-      const share = await findShareByTokenHash(pool, tokenHash(token));
-      const active =
-        share &&
-        share.document_id === documentId &&
-        share.revoked_at === null &&
-        (share.expires_at === null || share.expires_at.getTime() > Date.now());
-      if (!active) throw forbidden();
+      // D17 : le partage porte sur le PROJET du document — actif tant que le
+      // document appartient au projet partagé.
+      const share = await findActiveShareForTokenAndDocument(pool, tokenHash(token), documentId);
+      if (!share) throw forbidden();
       await touchShareLastUsed(pool, share.id);
     }
     const assets = await listAssetsByDocument(pool, documentId);
@@ -118,18 +116,14 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     } else {
       // Invité : jeton de partage en en-tête (X-Share-Token). Extension
       // minimale du contrat openapi (aucune route guest d'upload n'y est
-      // définie) : seul un partage ACTIF, en rôle `write`, sur CE document.
+      // définie) : seul un partage ACTIF, en rôle `write`, portant sur le
+      // PROJET du document (décision D17).
       const headerToken = request.headers["x-share-token"];
       const token = typeof headerToken === "string" ? headerToken : undefined;
       if (!token) throw unauthorized("Session ou jeton de partage requis");
       if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
-      const share = await findShareByTokenHash(pool, tokenHash(token));
-      const active =
-        share &&
-        share.document_id === documentId &&
-        share.role === "write" &&
-        share.revoked_at === null &&
-        (share.expires_at === null || share.expires_at.getTime() > Date.now());
+      const share = await findActiveShareForTokenAndDocument(pool, tokenHash(token), documentId);
+      const active = share && share.role === "write";
       if (!active) throw forbidden();
     }
 
@@ -208,13 +202,8 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     const token = typeof headerToken === "string" ? headerToken : undefined;
     if (token) {
       if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
-      const share = await findShareByTokenHash(pool, tokenHash(token));
-      const active =
-        share &&
-        share.document_id === asset.document_id &&
-        share.revoked_at === null &&
-        (share.expires_at === null || share.expires_at.getTime() > Date.now());
-      if (!active) throw forbidden();
+      const share = await findActiveShareForTokenAndDocument(pool, tokenHash(token), asset.document_id);
+      if (!share) throw forbidden();
       await touchShareLastUsed(pool, share.id);
       return sendAsset(deps, asset, reply);
     }

@@ -114,6 +114,9 @@ export async function deleteProject(
       "UPDATE documents SET project_id = $2 WHERE project_id = $1",
       [id, targetId],
     );
+    // Les partages suivent les documents (D17 : un partage porte sur le
+    // projet) — sinon la FK ON DELETE CASCADE les aurait supprimés.
+    await client.query("UPDATE shares SET project_id = $2 WHERE project_id = $1", [id, targetId]);
     await client.query("DELETE FROM projects WHERE id = $1", [id]);
     await client.query("COMMIT");
     return { deleted: true, targetProjectId: targetId, reassigned: moved.rowCount ?? 0 };

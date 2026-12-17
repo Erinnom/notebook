@@ -165,10 +165,37 @@ async function createDoc(title: string, markdown = ""): Promise<string> {
   return res.json().id as string;
 }
 
+/** Crée un partage PORTÉ PAR LE PROJET du document (décision D17). */
 async function createShare(docId: string, role: "read" | "write"): Promise<{ token: string; id: string }> {
-  const res = await apiCall(app, "POST", `/api/documents/${docId}/shares`, { session: alice, body: { role } });
+  const doc = await apiCall(app, "GET", `/api/documents/${docId}`, { session: alice });
+  expect(doc.statusCode).toBe(200);
+  const res = await apiCall(app, "POST", `/api/projects/${doc.json().projectId}/shares`, { session: alice, body: { role } });
   expect(res.statusCode).toBe(201);
   return { token: res.json().token as string, id: res.json().id as string };
+}
+
+/** Le projet porteur du document (décision D17). */
+async function projectOf(docId: string): Promise<string> {
+  const res = await apiCall(app, "GET", `/api/documents/${docId}`, { session: alice });
+  expect(res.statusCode).toBe(200);
+  return res.json().projectId as string;
+}
+
+/**
+ * Document dans un projet FRAIS : aucun partage hérité d'un test précédent
+ * (les partages portent désormais le PROJET — D17 — et la base n'est pas
+ * tronquée entre les tests d'un même fichier).
+ */
+async function createIsolatedDoc(title: string): Promise<{ projectId: string; docId: string }> {
+  const project = await apiCall(app, "POST", "/api/projects", { session: alice, body: { name: title } });
+  expect(project.statusCode).toBe(201);
+  const projectId = project.json().id as string;
+  const res = await apiCall(app, "POST", "/api/documents", {
+    session: alice,
+    body: { title, projectId },
+  });
+  expect(res.statusCode).toBe(201);
+  return { projectId, docId: res.json().id as string };
 }
 
 /** Fournier utilisateur : cookie de session à l'upgrade (aucun message d'auth nécessaire). */
@@ -274,6 +301,33 @@ describe("collaboration WS /collab", () => {
     guestWs.close();
   });
 
+  it("D17 : le même jeton ouvre un AUTRE document du projet ; hors projet → 4403", async () => {
+    const iso = await createIsolatedDoc("Projet D17");
+    const share = await createShare(iso.docId, "read");
+
+    // Un SECOND document créé ensuite dans le même projet : accessible avec
+    // le MÊME jeton (le partage porte le projet, pas le document).
+    const second = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc ultérieur", projectId: iso.projectId },
+    });
+    expect(second.statusCode).toBe(201);
+    const secondDocId = second.json().id as string;
+
+    const guest = await rawConnect(`/collab?token=${share.token}`);
+    guest.send(authFrame(secondDocId, share.token));
+    const frame = await waitAuth(guest);
+    expect(frame.authType).toBe(2);
+    guest.close();
+
+    // Document HORS projet partagé → 4403 (Forbidden).
+    const outside = await createDoc("Hors projet");
+    const guest2 = await rawConnect(`/collab?token=${share.token}`);
+    guest2.send(authFrame(outside, share.token));
+    await waitAuth(guest2);
+    expect(await waitClose(guest2)).toBe(4403);
+  });
+
   it("invité read-only : le server rejette ses mises à jour", async () => {
     const docId = await createDoc("ReadOnly", "Contenu initial\n");
     const share = await createShare(docId, "read");
@@ -315,9 +369,12 @@ describe("collaboration WS /collab", () => {
     await waitAuth(ws2);
     expect(await waitClose(ws2)).toBe(4401);
 
-    // Utilisateur connecté sans droit sur le doc → 4403.
+    // Utilisateur connecté sans droit sur le doc → 4403. Document dans un
+    // projet FRAIS : aucun partage actif ne peut le couvrir (D17 : un
+    // partage porte tout le projet, donc un partage hérité donnerait accès).
+    const isolated = await createIsolatedDoc("IsoAuthEchecs");
     const ws3 = await rawConnect("/collab", bob.cookie);
-    ws3.send(authFrame(docId, ""));
+    ws3.send(authFrame(isolated.docId, ""));
     const frame3 = await waitAuth(ws3);
     expect(frame3.authType).toBe(1);
     expect(await waitClose(ws3)).toBe(4403);
@@ -369,7 +426,7 @@ describe("collaboration WS /collab", () => {
     expect(frame.authType).toBe(2); // authentifié d'abord
 
     const closed = waitClose(ws);
-    const revoke = await apiCall(app, "DELETE", `/api/documents/${docId}/shares/${share.id}`, {
+    const revoke = await apiCall(app, "DELETE", `/api/projects/${await projectOf(docId)}/shares/${share.id}`, {
       session: alice,
     });
     expect(revoke.statusCode).toBe(204);

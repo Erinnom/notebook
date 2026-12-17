@@ -133,15 +133,20 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
         throw new CollabAuthError(CloseCode.Unauthorized, "invalid share token");
       }
       const share = await findShareByTokenHash(pool, tokenHash(payload.token));
-      // Contrat §3 : absent / révoqué / expiré / autre document → 4401.
-      if (!share || share.document_id !== payload.documentName) {
-        throw new CollabAuthError(CloseCode.Unauthorized, "share not found for this document");
+      // Contrat §3 : absent / révoqué / expiré → 4401.
+      if (!share) {
+        throw new CollabAuthError(CloseCode.Unauthorized, "share not found");
       }
       if (share.revoked_at !== null) {
         throw new CollabAuthError(CloseCode.Unauthorized, "share revoked");
       }
       if (share.expires_at !== null && share.expires_at.getTime() <= Date.now()) {
         throw new CollabAuthError(CloseCode.Unauthorized, "share expired");
+      }
+      // D17 : le partage porte sur le PROJET — tout document du projet est
+      // accessible ; un document HORS projet → 4403.
+      if (!document.project_id || document.project_id !== share.project_id) {
+        throw new CollabAuthError(CloseCode.Forbidden, "document outside the shared project");
       }
       payload.connectionConfig.readOnly = share.role === "read";
       const rawPseudo = payload.requestParameters.get("pseudo") ?? "";
@@ -178,7 +183,8 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
       };
     }
 
-    // Utilisateur non-propriétaire : lien de partage actif sur ce document.
+    // Utilisateur non-propriétaire : partage actif portant sur le PROJET du
+    // document (décision D17).
     const share = await findActiveShareForDocument(pool, payload.documentName);
     if (!share) {
       throw new CollabAuthError(CloseCode.Forbidden, "no access to this document");

@@ -8,6 +8,8 @@ import { authenticateFromCookie, type SessionContext } from "../auth/sessions.js
 import { forbidden, notFound, unauthorized } from "./errors.js";
 import type { DocumentRow } from "../db/queries/documents.js";
 import { getDocument } from "../db/queries/documents.js";
+import type { ProjectRow } from "../db/queries/projects.js";
+import { getProject } from "../db/queries/projects.js";
 
 /**
  * Params de route typés : l'inférence générique de Fastify ne traverse pas
@@ -49,4 +51,19 @@ export async function requireDocument(
     throw forbidden();
   }
   return doc;
+}
+
+/**
+ * Projet possédé par l'utilisateur (routes partages — décision D17) :
+ * 404 si absent OU d'autrui (confidentialité D16 : un projet d'autrui est
+ * indistinguable d'un inexistant).
+ */
+export async function requireProject(
+  deps: AppDeps,
+  userId: string,
+  projectId: string,
+): Promise<ProjectRow> {
+  const project = await getProject(deps.pool, projectId);
+  if (!project || project.owner_id !== userId) throw notFound("Projet introuvable");
+  return project;
 }

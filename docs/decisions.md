@@ -290,3 +290,40 @@ inter-projets nulle part (liste, arborescence latérale incluse).
 - Alternative écartée : projet obligatoire à la création (pas de défaut) —
   rendrait l'API pénible pour un client automatisé et l'UX « créer un document »
   sans choix ; le défaut « premier projet » garde le parcours le plus court.
+
+### D17 — Le partage porte sur le projet ; suppression de l'étape « Mes documents »
+L'utilisateur demande (2026-12-17) : cliquer sur un projet ouvre **directement un
+éditeur** (plus d'écran intermédiaire listant les documents), et un lien de partage
+ouvre **le PROJET entier** — tous ses documents, présents et à venir.
+
+- **Redirection** : `/projects/:id` ouvre le document **le plus récemment modifié**
+  (`listDocuments` trié `updated_at DESC`) ; projet vide → création d'un document
+  « Sans titre » DANS le projet puis ouverture ; projet introuvable (ou d'autrui —
+  404, confidentialité D16) → message + retour « Mes Projets ». La vue liste de
+  l'ancien `ProjectPage` disparaît : l'arborescence des documents vit dans la
+  `TreeSidebar` de la page document, et « Nouveau document » est un bouton de la
+  page document. **Remplace** le point « Front : vue projet » de D16 (le reste de
+  D16 — projets, déplacement, confidentialité — inchangé).
+- **Schéma** : migration `003_share_project.sql` — `shares.project_id` (FK projects,
+  ON DELETE CASCADE) remplace `shares.document_id` ; rétro-migration depuis le
+  document pointé (repli : projet le plus ancien du propriétaire) ; **déduplication
+  au plus grossier par projet** — en cas de divergence, le lien **le plus récent**
+  est conservé (`created_at` décroissant, puis `last_used_at`, puis `id` pour un
+  résultat déterministe), les autres sont supprimés (jetons révoqués de fait) ;
+  puis NOT NULL + index projet + suppression de la colonne. Migration rejouable.
+- **Routes** : `/api/projects/:id/shares` (list/create/revoke) ; l'ancienne route
+  document disparaît. Partage d'un projet d'autrui → 404 (D16). Limite 50 liens
+  actifs **par projet**.
+- **Invité `/s/:token`** : la résolution renvoie le projet et la liste de TOUS ses
+  documents ; le client ouvre le plus récemment modifié et **bascule de document
+  sans re-authentification** (même jeton, nouveau provider). Le rôle s'applique à
+  tout le projet ; un document créé après le partage est automatiquement accessible ;
+  un document HORS projet → 403 ; le rendu invité accepte un `documentId`
+  facultatif (validé contre le projet). Listing des images d'un document =
+  partage actif dont le projet contient le document.
+- **Révocation** : porte sur le projet tout entier, à chaud (même mécanisme
+  pub/sub `share:revoked:<shareId>` qu'avant — la clé étant le shareId, rien n'a
+  eu besoin d'être refondu).
+- Alternative écartée : garder le partage au document et n'ajouter qu'une option
+  « partager le projet » — deux mécanismes à maintenir, et l'utilisateur voulait
+  UN parcours : un lien = le projet.

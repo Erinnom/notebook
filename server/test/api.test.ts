@@ -219,14 +219,17 @@ describe("API complète + rendu E2E", () => {
   it("rendu invité : /api/s/{token}/render → done, résultat via /api/s", async () => {
     const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc partagé" } });
     const docId = doc.json().id as string;
-    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+    // Partage porté par le PROJET du document (décision D17).
+    const share = await apiCall(app, "POST", `/api/projects/${doc.json().projectId}/shares`, {
       session: alice,
       body: { role: "read" },
     });
+    expect(share.statusCode).toBe(201);
     const token = share.json().token as string;
 
     const accepted = await apiCall(app, "POST", `/api/s/${token}/render`, {
-      body: { format: "html", markdown: MARKDOWN, pseudo: "Invité" },
+      // `documentId` explicite (du projet partagé) — décision D17.
+      body: { format: "html", markdown: MARKDOWN, pseudo: "Invité", documentId: docId },
     });
     expect(accepted.statusCode).toBe(202);
     const jobId = accepted.json().jobId as string;
@@ -249,10 +252,11 @@ describe("API complète + rendu E2E", () => {
   it("résultat : job pas encore terminé → 409 (user + guest), job inconnu → 404", async () => {
     const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc 409" } });
     const docId = doc.json().id as string;
-    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+    const share = await apiCall(app, "POST", `/api/projects/${doc.json().projectId}/shares`, {
       session: alice,
       body: { role: "read" },
     });
+    expect(share.statusCode).toBe(201);
     const token = share.json().token as string;
 
     // Job inserted directly as "queued" (no worker picked it up).

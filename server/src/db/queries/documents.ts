@@ -104,13 +104,14 @@ export function decodeCursor(cursor: string): { t: Date; id: string } | null {
   }
 }
 
-/** Document non supprimé, avec le nombre de partages actifs. */
+/** Document non supprimé, avec le nombre de partages actifs DE SON PROJET
+ *  (le partage porte sur le projet — décision D17). */
 export async function getDocument(pool: Pool, id: string): Promise<(DocumentRow & { share_count: number }) | null> {
   const { rows } = await pool.query<DocumentRow & { share_count: string }>(
     `SELECT d.id, d.owner_id, d.title, d.project_id, d.yjs_state, d.content_md, d.latest_pdf_job_id,
             d.created_at, d.updated_at, d.deleted_at,
             (SELECT count(*)::text FROM shares s
-              WHERE s.document_id = d.id AND s.revoked_at IS NULL) AS share_count
+              WHERE s.project_id = d.project_id AND s.revoked_at IS NULL) AS share_count
       FROM documents d
      WHERE d.id = $1 AND d.deleted_at IS NULL`,
     [id],
@@ -118,6 +119,23 @@ export async function getDocument(pool: Pool, id: string): Promise<(DocumentRow 
   const row = rows[0];
   if (!row) return null;
   return { ...row, share_count: Number(row.share_count) };
+}
+
+/** Documents ACTIFS d'un projet, tri : modification décroissante (le premier
+ *  élément est le document le plus récemment modifié — ouverture directe
+ *  `/projects/:id` → `/doc/<dernier>`, décision D17). */
+export async function listProjectDocuments(
+  pool: Pool,
+  projectId: string,
+): Promise<Array<{ id: string; title: string; updated_at: Date }>> {
+  const { rows } = await pool.query<{ id: string; title: string; updated_at: Date }>(
+    `SELECT id, title, updated_at
+       FROM documents
+      WHERE project_id = $1 AND deleted_at IS NULL
+      ORDER BY updated_at DESC, id DESC`,
+    [projectId],
+  );
+  return rows;
 }
 
 export async function updateDocumentTitle(pool: Pool, id: string, title: string): Promise<DocumentRow | null> {

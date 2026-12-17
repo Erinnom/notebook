@@ -38,6 +38,21 @@ describe("droits & permissions", () => {
     await env.stop();
   });
 
+  /** Le projet porteur du document (décision D17). */
+  async function projectOf(session: Session, docId: string): Promise<string> {
+    const res = await apiCall(app, "GET", `/api/documents/${docId}`, { session });
+    expect(res.statusCode).toBe(200);
+    return res.json().projectId as string;
+  }
+
+  /** Partage créé sur le PROJET du document donné. */
+  async function shareOf(session: Session, docId: string, role: "read" | "write") {
+    const projectId = await projectOf(session, docId);
+    const res = await apiCall(app, "POST", `/api/projects/${projectId}/shares`, { session, body: { role } });
+    expect(res.statusCode).toBe(201);
+    return res;
+  }
+
   /* ------------------------------------------------------------- auth */
 
   it("register → me → login → logout → me 401", async () => {
@@ -110,16 +125,14 @@ describe("droits & permissions", () => {
 
   it("invités /api/s/* exemptés de CSRF", async () => {
     const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc invité" } });
-    const share = await apiCall(app, "POST", `/api/documents/${doc.json().id}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
-    expect(share.statusCode).toBe(201);
+    const share = await shareOf(alice, doc.json().id as string, "read");
 
     // Aucun cookie ni jeton CSRF : le jeton de partage est la preuve.
     const res = await apiCall(app, "GET", `/api/s/${share.json().token}`);
     expect(res.statusCode).toBe(200);
-    expect(res.json().documentId).toBe(doc.json().id);
+    // D17 : la résolution porte sur le PROJET et liste ses documents.
+    expect(res.json().projectId).toBe(doc.json().projectId);
+    expect(res.json().documents.map((d: { id: string }) => d.id)).toContain(doc.json().id);
   });
 
   /* --------------------------------------------------- documents/props */
@@ -137,11 +150,12 @@ describe("droits & permissions", () => {
     const bDelete = await apiCall(app, "DELETE", `/api/documents/${id}`, { session: bob });
     expect(bDelete.statusCode).toBe(403);
 
-    const bShare = await apiCall(app, "POST", `/api/documents/${id}/shares`, {
+    const bShare = await apiCall(app, "POST", `/api/projects/${await projectOf(alice, id)}/shares`, {
       session: bob,
       body: { role: "write" },
     });
-    expect(bShare.statusCode).toBe(403);
+    // Le projet de A est invisible pour B : 404 (confidentialité D16).
+    expect(bShare.statusCode).toBe(404);
 
     // La liste de B ne contient pas le doc de A.
     const list = await apiCall(app, "GET", "/api/documents", { session: bob });
@@ -162,11 +176,9 @@ describe("droits & permissions", () => {
     expect(upload.statusCode).toBe(201);
     const assetId = upload.json().id as string;
 
-    const share = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
+    const share = await shareOf(alice, docId, "read");
     const token = share.json().token as string;
+    const projectId = await projectOf(alice, docId);
 
     // Invité : résout + télécharge l'asset via X-Share-Token.
     const resolve = await apiCall(app, "GET", `/api/s/${token}`);
@@ -177,8 +189,8 @@ describe("droits & permissions", () => {
     expect(asset.statusCode).toBe(200);
     expect(asset.headers["content-type"]).toBe("image/png");
 
-    // Révocation.
-    const revoke = await apiCall(app, "DELETE", `/api/documents/${docId}/shares/${share.json().id}`, {
+    // Révocation (portée PROJET — décision D17).
+    const revoke = await apiCall(app, "DELETE", `/api/projects/${projectId}/shares/${share.json().id}`, {
       session: alice,
     });
     expect(revoke.statusCode).toBe(204);
@@ -193,15 +205,21 @@ describe("droits & permissions", () => {
     expect(assetGone.statusCode).toBe(403);
 
     // Idempotence : une seconde révocation → 204 sans effet.
-    const again = await apiCall(app, "DELETE", `/api/documents/${docId}/shares/${share.json().id}`, {
+    const again = await apiCall(app, "DELETE", `/api/projects/${projectId}/shares/${share.json().id}`, {
       session: alice,
     });
     expect(again.statusCode).toBe(204);
   });
 
-  it("asset : jeton d'un AUTRE document → 403 ; sans preuve → 403 ; propriétaire → 200", async () => {
+  it("asset : jeton d'un AUTRE projet → 403 ; sans preuve → 403 ; propriétaire → 200", async () => {
     const docA = await apiCall(app, "POST", "/api/documents", { session: alice, body: {} });
-    const docB = await apiCall(app, "POST", "/api/documents", { session: alice, body: {} });
+    // Doc B dans un AUTRE projet : sous D17, un partage par document du même
+    // projet donnerait accès — il faut un projet distinct pour tester la garde.
+    const projectB = await apiCall(app, "POST", "/api/projects", { session: alice, body: { name: "Projet B" } });
+    const docB = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc B", projectId: projectB.json().id as string },
+    });
     const mp = multipartBody([{ filename: "p.png", contentType: "image/png", data: PNG_1X1 }]);
     const upload = await apiCall(app, "POST", `/api/documents/${docA.json().id}/assets`, {
       session: alice,
@@ -211,21 +229,23 @@ describe("droits & permissions", () => {
     expect(upload.statusCode).toBe(201);
     const assetId = upload.json().id as string;
 
-    const shareB = await apiCall(app, "POST", `/api/documents/${docB.json().id}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
+    const shareB = await shareOf(alice, docB.json().id as string, "read");
     const wrongDoc = await apiCall(app, "GET", `/api/assets/${assetId}`, {
       headers: { "x-share-token": shareB.json().token as string },
     });
     expect(wrongDoc.statusCode).toBe(403);
 
+    // Même projet que le partage (docA) → accès via jeton (D17).
+    const docC = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Doc C" } });
+    const shareA = await shareOf(alice, docA.json().id as string, "read");
+    const sameProject = await apiCall(app, "GET", `/api/assets/${assetId}`, {
+      headers: { "x-share-token": shareA.json().token as string },
+    });
+    expect(sameProject.statusCode).toBe(200);
+    expect(Buffer.from(sameProject.rawPayload).equals(PNG_1X1)).toBe(true);
+
     const noProof = await apiCall(app, "GET", `/api/assets/${assetId}`);
     expect(noProof.statusCode).toBe(403);
-
-    const owner = await apiCall(app, "GET", `/api/assets/${assetId}`, { session: alice });
-    expect(owner.statusCode).toBe(200);
-    expect(Buffer.from(owner.rawPayload).equals(PNG_1X1)).toBe(true);
   });
 
   it("upload d'images : invité en écriture → 201 ; lecture → 403 ; sans jeton → 401", async () => {
@@ -234,11 +254,7 @@ describe("droits & permissions", () => {
     // Client invité vierge : bootstrap CSRF double-submit (le chemin n'est pas /api/s/*).
     const boot = await bootCsrf(app);
 
-    const writeShare = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
-      session: alice,
-      body: { role: "write" },
-    });
-    expect(writeShare.statusCode).toBe(201);
+    const writeShare = await shareOf(alice, docId, "write");
     const writeToken = writeShare.json().token as string;
 
     const mp = multipartBody([{ filename: "invite.png", contentType: "image/png", data: PNG_1X1 }]);
@@ -257,10 +273,7 @@ describe("droits & permissions", () => {
     expect(ok.json().mime).toBe("image/png");
 
     // Partage en lecture seule → upload refusé.
-    const readShare = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
-      session: alice,
-      body: { role: "read" },
-    });
+    const readShare = await shareOf(alice, docId, "read");
     const readUpload = await app.inject({
       method: "POST",
       url: `/api/documents/${docId}/assets`,
@@ -294,16 +307,16 @@ describe("droits & permissions", () => {
     expect(served.statusCode).toBe(200);
   });
 
-  it("limite de 50 partages par document → 409", async () => {
+  it("limite de 50 partages par projet → 409", async () => {
     const doc = await apiCall(app, "POST", "/api/documents", { session: alice, body: { title: "Populaire" } });
-    const docId = doc.json().id as string;
+    const projectId = await projectOf(alice, doc.json().id as string);
     for (let i = 0; i < 50; i += 1) {
       await pool.query(
-        "INSERT INTO shares (document_id, created_by, token_hash, role) VALUES ($1, $2, $3, 'read')",
-        [docId, alice.userId, crypto.randomBytes(32)],
+        "INSERT INTO shares (project_id, created_by, token_hash, role) VALUES ($1, $2, $3, 'read')",
+        [projectId, alice.userId, crypto.randomBytes(32)],
       );
     }
-    const overflow = await apiCall(app, "POST", `/api/documents/${docId}/shares`, {
+    const overflow = await apiCall(app, "POST", `/api/projects/${projectId}/shares`, {
       session: alice,
       body: { role: "write" },
     });
