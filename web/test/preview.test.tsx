@@ -6,7 +6,7 @@
  * dédup par sourceHash, propagation des échecs, plafond de polling.
  */
 
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RenderAccepted, RenderRequest, RenderStatus } from '../src/api/types';
@@ -17,7 +17,7 @@ import {
   useRender,
   type RenderApi,
 } from '../src/preview/useRender';
-import { withCsp } from '../src/preview/QuickPreview';
+import { QuickPreview, withCsp } from '../src/preview/QuickPreview';
 
 interface ApiStubs {
   api: RenderApi;
@@ -237,5 +237,25 @@ describe('withCsp (QuickPreview)', () => {
     expect(dark).toContain('--nb-desk:oklch(13% 0.008 260)');
     // Par défaut (compatibilité) : thème clair.
     expect(withCsp('<html><head></head><body>x</body></html>')).toBe(light);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* QuickPreview : sandbox (position de lecture restaurée après srcDoc) */
+/* ------------------------------------------------------------------ */
+
+describe('QuickPreview (iframe sandboxée)', () => {
+  it('allow-same-origin (lecture du scroll) mais JAMAIS allow-scripts', () => {
+    const { container } = render(
+      <QuickPreview html="<html><head></head><body>x</body></html>" phase="done" error={null} />,
+    );
+    const iframe = container.querySelector(
+      '[data-testid="quick-iframe"]',
+    ) as HTMLIFrameElement;
+    expect(iframe).not.toBeNull();
+    expect(iframe.getAttribute('sandbox')).toBe('allow-same-origin');
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-forms');
+    expect(iframe.getAttribute('sandbox')).not.toContain('allow-top-navigation');
   });
 });

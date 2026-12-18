@@ -1,8 +1,11 @@
 /**
  * Aperçu rapide HTML — iframe sandboxée (brief sécurité + décision D11).
  *
- * - `sandbox=""` : aucune capacité (pas de scripts, pas de formulaires, pas
- *   d'origine même → pas de cookie, pas de top-navigation, pas de pop-under).
+ * - `sandbox="allow-same-origin"` : toujours AUCUN script (pas de
+ *   allow-scripts), pas de formulaires, pas de top-navigation — le contenu
+ *   hostile ne peut rien exécuter. `allow-same-origin` sert uniquement à
+ *   lire la position de lecture (scrollY) pour la restaurer après le
+ *   rechargement du srcDoc (sinon l'aperçu saute en haut à chaque frappe).
  * - CSP injectée dans le `srcDoc` : `default-src 'none'` + styles inline +
  *   images/fonts en `data:` uniquement (le worker inline les images — D11).
  * - Le HTML vient du worker (pandoc) : contenu hostile attendu ; l'iframe est
@@ -13,7 +16,7 @@
  *   est injectée en style inline dans le srcDoc (pas de script requis).
  */
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { useTheme, type Theme } from '../theme';
 import type { RenderPhase } from './useRender';
@@ -53,6 +56,26 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
   const { theme } = useTheme();
   const srcDoc = useMemo(() => (html ? withCsp(html, theme) : null), [html, theme]);
 
+  /* Position de lecture : chaque changement de `html` recharge le srcDoc
+     (le scroll retomberait à 0). Un listener `scroll` mémorise la position
+     courante ; `onLoad` la restaure dans le nouveau document. Sans
+     allow-scripts, le contenu hostile ne peut pas se servir de
+     l'origine partagée. */
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const scrollRef = useRef(0);
+  const handleLoad = (): void => {
+    const win = iframeRef.current?.contentWindow;
+    if (win === null || win === undefined) return;
+    win.addEventListener(
+      'scroll',
+      () => {
+        scrollRef.current = win.scrollY;
+      },
+      { passive: true },
+    );
+    win.scrollTo(0, scrollRef.current);
+  };
+
   return (
     <div className="nb-pane-body" data-testid="quick-preview">
       {phase === 'pending' && !srcDoc ? (
@@ -67,10 +90,12 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
       ) : null}
       {srcDoc ? (
         <iframe
+          ref={iframeRef}
           className="preview-iframe"
           title="Aperçu rapide du document"
-          sandbox=""
+          sandbox="allow-same-origin"
           srcDoc={srcDoc}
+          onLoad={handleLoad}
           data-testid="quick-iframe"
         />
       ) : null}
