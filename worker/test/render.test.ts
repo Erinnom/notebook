@@ -391,6 +391,86 @@ e2e("décoration HTML de l'aperçu rapide", () => {
     expect(html).not.toContain('<div class="nb-runfoot"');
   }, 60_000);
 
+  it("titlepage : la garde ne montre que le titre (CSS)", async () => {
+    // Choix utilisateur 2026-12-18 : sous-titre, auteur, institution et
+    // date sont masqués sur la première page de l'aperçu rapide.
+    const html = await renderDecorated("titlepage: true");
+    const style =
+      [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+        .map((m) => m[1] ?? "")
+        .find((s) => s.includes(".admonition.info")) ?? "";
+    expect(style).toMatch(
+      /data-cover='on'\] header#title-block-header \.subtitle,[\s\S]{0,220}?display:\s*none/,
+    );
+  }, 60_000);
+
+  it("frontmatter composé : deux blocs, fusion pandoc (dernier gagnant)", async () => {
+    // Le frontmatter de l'app est COMPOSÉ : composeMarkdown place le bloc
+    // de la Y.Map `meta` (paramètres du panneau) en tête, puis le bloc tapé
+    // dans le corps. Pandoc fusionne les deux blocs ; la décoration doit
+    // faire de même (sinon `titlepage:` tapé dans le corps est ignoré).
+    const md = [
+      "---",
+      'title: "Titre du panneau"',
+      "numbersections: true",
+      "---",
+      "---",
+      'title: "Titre tapé"',
+      "titlepage: true",
+      "---",
+      "",
+      "# Section",
+      "",
+    ].join("\n");
+    const { env } = testEnv("compose-fm");
+    const job = makeJob("html", md);
+    const res = await renderJob(job, { env });
+    expect(res.status).toBe("done");
+    const html = await fsp.readFile(path.join(env.resultsDir, res.resultPath!), "utf8");
+    // titlepage du bloc tapé (2e) pris en compte…
+    expect(html).toMatch(/<body[^>]*data-cover="on"/);
+    // …numbersections du bloc panneau (1er) conservé (fusion, pas écrasement)
+    expect(html).toMatch(/<body[^>]*nb-numbered/);
+    // titre : le DERNIER bloc gagne (comme pandoc)
+    expect(html).toContain("Titre tapé");
+    expect(html).not.toContain("Titre du panneau");
+  }, 60_000);
+
+  it("logo-header : data URI inliné dans l'entête courante", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+      "base64",
+    );
+    const { dir, env } = testEnv("logo-header");
+    await fsp.writeFile(path.join(dir, "uploads", "entete.png"), png);
+    const md = [
+      "---",
+      'title: "Doc avec logo"',
+      "logo-header: entete.png",
+      "---",
+      "",
+      "# Section",
+      "",
+    ].join("\n");
+    const assets = [{ id: "asset-1", relPath: "entete.png", mime: "image/png", byteSize: png.length }];
+    const job = makeJob("html", md, { assets });
+    const res = await renderJob(job, { env });
+    expect(res.status).toBe("done");
+    const html = await fsp.readFile(path.join(env.resultsDir, res.resultPath!), "utf8");
+    expect(html).toContain('class="nb-runhead-logo"');
+    expect(html).toContain(`data:image/png;base64,${png.toString("base64")}`);
+
+    // Valeur booléenne (repli metadata.lua) → pas de logo.
+    const job2 = makeJob("html", md.replace("logo-header: entete.png", "logo-header: true"), {
+      assets,
+    });
+    const res2 = await renderJob(job2, { env });
+    expect(res2.status).toBe("done");
+    const html2 = await fsp.readFile(path.join(env.resultsDir, res2.resultPath!), "utf8");
+    // La CLASSE subsiste dans le CSS inliné : on cible l'`<img>` injecté.
+    expect(html2).not.toContain('<img class="nb-runhead-logo"');
+  }, 60_000);
+
   it("accent : surcharge --nb-accent en hex normalisé", async () => {
     const html = await renderDecorated('accent: "#7A3B2E"');
     expect(html).toContain("--nb-accent: #7a3b2e");

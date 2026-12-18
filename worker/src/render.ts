@@ -71,14 +71,16 @@ export function listThemeSlugs(styleDir: string): string[] {
   }
 }
 
-/** Clé `theme:` du frontmatter, parsée par regex simple : premier bloc
- *  `---…---` du document, clé en début de ligne (non indentée), valeur
- *  nue ou entre guillemets, caractères [A-Za-z0-9_-]. `null` si absent. */
+/** Clé `theme:` du frontmatter, parsée par regex simple : blocs
+ *  `---…---` consécutifs FUSIONNÉS (dernier gagnant), clé en début de
+ *  ligne (non indentée), caractères [A-Za-z0-9_-]. `null` si absent ou
+ *  si la valeur contient d'autres caractères. */
 export function parseThemeKey(markdown: string): string | null {
-  const fm = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (fm === null || fm[1] === undefined) return null;
-  const key = fm[1].match(/^theme:[ \t]*"?([A-Za-z0-9_-]+)"?[ \t]*$/m);
-  return key !== null && key[1] !== undefined ? key[1] : null;
+  /* Fusion des blocs (voir mergedFrontmatter) : un `theme:` dans le bloc
+     tapé prime sur celui de la Y.Map `meta`, comme pour pandoc. */
+  const fm = mergedFrontmatter(markdown);
+  const v = fm !== null ? (fm.get("theme") ?? null) : null;
+  return v !== null && /^[A-Za-z0-9_-]+$/.test(v) ? v : null;
 }
 
 /** Sélection du thème : clé absente ou hors allowlist → `default`. */
@@ -92,11 +94,43 @@ export function resolveThemeSlug(markdown: string, styleDir: string): string {
 /* Décoration de l'aperçu HTML (parité avec le PDF « Glacis »)        */
 /* ------------------------------------------------------------------ */
 
-/** Extrait le premier bloc de frontmatter `---…---` (brut, sans les
- *  délimiteurs) ; `null` si absent. Même regex que parseThemeKey. */
-function frontmatterBlock(markdown: string): string | null {
-  const fm = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  return fm !== null && fm[1] !== undefined ? fm[1] : null;
+/** Extrait les blocs de frontmatter `---…---` CONSÉCUTIFS en tête du
+ *  document (bruts, sans les délimiteurs). Le frontmatter de l'app est
+ *  COMPOSÉ : le bloc de la Y.Map `meta` (paramètres du panneau) précède le
+ *  bloc tapé/collé dans le corps — pandoc fusionne les deux et, pour un
+ *  scalaire, le DERNIER bloc gagne (vérifié sur pandoc 3.14). Même regex
+ *  que parseThemeKey, appliquée en boucle. */
+function frontmatterBlocks(markdown: string): string[] {
+  const blocks: string[] = [];
+  let rest = markdown;
+  for (;;) {
+    const fm = rest.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (fm === null || fm[1] === undefined) break;
+    blocks.push(fm[1]);
+    /* Lignes vides tolérées entre deux blocs : composeMarkdown assemble
+       « bloc\n corps » (un seul \n) et pandoc admet des blocs séparés par
+       des lignes vides. Un `---` isolé du corps (ligne horizontale) ne
+       formera pas de bloc : le délimiteur fermant est obligatoire. */
+    rest = rest.slice(fm[0].length).replace(/^(?:\r?\n)+/, "");
+  }
+  return blocks;
+}
+
+/** Frontmatter FUSIONNÉ : tous les blocs en tête, pour chaque clé le dernier
+ *  bloc gagne (comportement pandoc). `null` si aucun bloc. */
+function mergedFrontmatter(markdown: string): Map<string, string> | null {
+  const blocks = frontmatterBlocks(markdown);
+  if (blocks.length === 0) return null;
+  const map = new Map<string, string>();
+  for (const block of blocks) {
+    for (const line of block.split(/\r?\n/)) {
+      const km = line.match(/^([A-Za-z0-9_-]+):/);
+      if (km === null || km[1] === undefined) continue;
+      const v = parseFrontmatterValue(block, km[1]);
+      if (v !== null) map.set(km[1], v);
+    }
+  }
+  return map;
 }
 
 /** Valeur d'une clé de frontmatter (regex simple, même style que
@@ -117,9 +151,9 @@ function parseFrontmatterValue(fm: string, key: string): string | null {
 
 /** Booléen de frontmatter : YAML `true` OU chaîne "true"/"oui"/"yes"
  *  (metadata.lua normalise de la même manière côté LaTeX). */
-function parseFrontmatterBool(fm: string, key: string): boolean {
-  const v = parseFrontmatterValue(fm, key);
-  return v !== null && /^(true|oui|yes)$/i.test(v);
+function fmBool(fm: Map<string, string>, key: string): boolean {
+  const v = fm.get(key);
+  return v !== undefined && /^(true|oui|yes)$/i.test(v);
 }
 
 /** Couleur d'accent du frontmatter → hex CSS `#rrggbb` (3 chiffres
@@ -172,19 +206,33 @@ function stripHtmlTags(fragment: string): string {
  *     (le template pandoc HTML ignore cette clé, contrairement au .sty) ;
  *   - `<h2 id="toc-title">Contents</h2>` injecté devant le <nav> quand
  *     `toc:` est actif sans `toc-title:` (le PDF imprime \contentsname,
- *     le writer HTML n'émet que la liste).
+ *     le writer HTML n'émet que la liste) ;
+ *   - petit logo dans l'entête courante (`logo-header:` résolu contre le
+ *     manifeste du job, inliné en data URI — parité avec \tplHeaderLogo).
  * Sans frontmatter (ou sans `title:`), le HTML sort tel quel : l'aperçu
  * reste un document valide.
+ *
+ * `jobDir` / `uploadsDir` (optionnels) : répertoires du job — seuls les
+ * `logo-header:` de type asset sont résolus (id ou relPath via le
+ * manifeste, repli sur la copie depuis UPLOADS_DIR comme metadata.lua).
  */
-export async function decoratePreviewHtml(htmlFile: string, markdown: string): Promise<void> {
-  const fm = frontmatterBlock(markdown);
+export async function decoratePreviewHtml(
+  htmlFile: string,
+  markdown: string,
+  jobDir?: string,
+  uploadsDir?: string,
+): Promise<void> {
+  /* Frontmatter FUSIONNÉ : le frontmatter de l'app est composé (bloc de la
+     Y.Map `meta` + bloc tapé dans le corps) — comme pandoc, toutes les clés
+     sont lues sur la fusion, dernier bloc gagnant pour un scalaire. */
+  const fm = mergedFrontmatter(markdown);
   if (fm === null) return;
   const html = await fsp.readFile(htmlFile, "utf8");
-  const get = (key: string): string | null => parseFrontmatterValue(fm, key);
+  const get = (key: string): string | null => fm.get(key) ?? null;
 
   const title = get("title");
-  const cover = parseFrontmatterBool(fm, "titlepage");
-  const numbered = parseFrontmatterBool(fm, "numbersections");
+  const cover = fmBool(fm, "titlepage");
+  const numbered = fmBool(fm, "numbersections");
 
   /* Le CSS d'aperçu (inliné dans <head>) peut contenir la chaîne « <body> »
      dans ses commentaires : on ne travaille QUE sur la zone après </head>,
@@ -225,7 +273,7 @@ export async function decoratePreviewHtml(htmlFile: string, markdown: string): P
   /* Sommaire : le PDF imprime un titre (\contentsname) au-dessus de la
      liste ; le writer HTML n'émet que le <nav>. Sans `toc-title:`, on
      injecte le titre par défaut du writer LaTeX (« Contents »). */
-  const tocOn = parseFrontmatterBool(fm, "toc");
+  const tocOn = fmBool(fm, "toc");
   if (tocOn && get("toc-title") === null) {
     rest = rest.replace(/(<nav id="TOC")/, '<h2 id="toc-title">Contents</h2>\n$1');
   }
@@ -246,13 +294,26 @@ export async function decoratePreviewHtml(htmlFile: string, markdown: string): P
         : null;
     const metaLines = [metaLine1, copyright].filter((v): v is string => v !== null);
 
+    /* Logo d'en-tête (\tplHeaderLogo dans le PDF) : résolu contre le
+       manifeste du job, inliné en data URI (CSP img-src data:). Valeur
+       booléenne ou asset inconnu → pas de logo. */
+    const logoValue = get("logo-header");
+    let logoImg = "";
+    if (logoValue !== null && jobDir !== undefined) {
+      const dataUri = await resolveHeaderLogoDataUri(jobDir, uploadsDir, logoValue);
+      if (dataUri !== null) {
+        logoImg = `<img class="nb-runhead-logo" src="${dataUri}" alt="" />`;
+      }
+    }
+
     const author = get("author");
     const runhead =
       '<div class="nb-runhead" aria-hidden="true">' +
       `<span class="nb-runhead-title">${escapeHtmlText(title)}</span>` +
-      (mark !== ""
-        ? `<span class="nb-runhead-mark">${escapeHtmlText(mark)}</span>`
-        : "<span></span>") +
+      '<span class="nb-runhead-right">' +
+      (mark !== "" ? `<span class="nb-runhead-mark">${escapeHtmlText(mark)}</span>` : "") +
+      logoImg +
+      "</span>" +
       "</div>";
     const runfoot =
       '<div class="nb-runfoot" aria-hidden="true">' +
@@ -798,8 +859,8 @@ function buildPandocArgs(
     // `toc:` du frontmatter : le writer HTML de pandoc 3.14 IGNORE la
     // metadata (contrairement au writer LaTeX) — d'où le drapeau explicite,
     // sinon la table des matières du PDF n'a pas d'équivalent.
-    const fm = frontmatterBlock(job.markdown);
-    const tocOn = fm !== null && parseFrontmatterBool(fm, "toc");
+    const fm = mergedFrontmatter(job.markdown);
+    const tocOn = fm !== null && fmBool(fm, "toc");
     return [
       ...common,
       "-t",
@@ -886,6 +947,79 @@ async function inlineHtmlAssets(jobDir: string, htmlFile: string): Promise<void>
   await fsp.writeFile(htmlFile, out, "utf8");
 }
 
+/**
+ * Résout la valeur `logo-header` (ID d'asset ou relPath) en data URI pour
+ * l'entête courante de l'aperçu rapide — même résolution que le
+ * `logo_action` de metadata.lua : entrée du manifeste du job (id OU
+ * relPath, `present: true`) ; fichier déjà copié dans jobDir/assets,
+ * sinon copie depuis UPLOADS_DIR (taille plafonnée). Valeur booléenne,
+ * asset inconnu ou fichier illisible → `null` (pas de logo, comme le
+ * repli booléen du filtre Lua).
+ */
+async function resolveHeaderLogoDataUri(
+  jobDir: string,
+  uploadsDir: string | undefined,
+  value: string,
+): Promise<string | null> {
+  const toDataUri = async (file: string, mime: string | undefined): Promise<string | null> => {
+    const m = mime ?? MIME_BY_EXT[path.extname(file).toLowerCase()];
+    if (m === undefined) return null;
+    try {
+      const buf = await fsp.readFile(file);
+      return `data:${m};base64,${buf.toString("base64")}`;
+    } catch {
+      return null;
+    }
+  };
+
+  /* 1. Manifeste du job : entrée dont l'id OU le relPath vaut `value`. */
+  try {
+    const manifest = await fsp.readFile(path.join(jobDir, "assets-manifest.lua"), "utf8");
+    const re = /^\s*\["((?:[^"\\]|\\.)*)"\]\s*=\s*\{([^\n]*)\},?\s*$/gm;
+    for (const m of manifest.matchAll(re)) {
+      const id = (m[1] ?? "").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      const body = m[2] ?? "";
+      if (!/present = true/.test(body)) continue;
+      const file = body.match(/file = "([^"]*)"/)?.[1];
+      const relPath = body.match(/relPath = "([^"]*)"/)?.[1];
+      if (file === undefined) continue;
+      if (id !== value && relPath !== value) continue;
+      const dest = path.join(jobDir, file);
+      const mime = body.match(/mime = "([^"]*)"/)?.[1];
+      if (fs.existsSync(dest)) {
+        const uri = await toDataUri(dest, mime);
+        if (uri !== null) return uri;
+      }
+      /* 2. Repli à la metadata.lua : UPLOADS_DIR/<relPath> → jobDir/assets. */
+      if (uploadsDir === undefined || relPath === undefined) return null;
+      const src = path.join(uploadsDir, relPath);
+      let size: number;
+      try {
+        size = (await fsp.stat(src)).size;
+      } catch {
+        return null;
+      }
+      if (size > MAX_IMAGE_BYTES) return null;
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fsp.copyFile(src, dest);
+      return await toDataUri(dest, mime);
+    }
+  } catch {
+    // manifeste absent : repli sur les chemins directs ci-dessous
+  }
+
+  /* 3. Chemins directs (valeur déjà relative à jobDir). */
+  for (const cand of [path.join(jobDir, value), path.join(jobDir, "assets", value)]) {
+    try {
+      const uri = await toDataUri(cand, undefined);
+      if (uri !== null) return uri;
+    } catch {
+      // suivant
+    }
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Pipeline                                                            */
 /* ------------------------------------------------------------------ */
@@ -944,8 +1078,8 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
     // surcharge `accent:` du frontmatter (recolorisation Glacis, comme le
     // \definecolor{accent} du PDF — hex invalide → valeur du thème).
     let previewCss = await fsp.readFile(path.join(env.styleDir, "preview.css"), "utf8");
-    const fmBlock = frontmatterBlock(job.markdown);
-    const accentKey = fmBlock !== null ? parseFrontmatterValue(fmBlock, "accent") : null;
+    const fmMap = mergedFrontmatter(job.markdown);
+    const accentKey = fmMap !== null ? (fmMap.get("accent") ?? null) : null;
     const accentCss = accentKey !== null ? normalizeAccentCss(accentKey) : null;
     if (accentCss !== null) {
       previewCss += `\n:root { --nb-accent: ${accentCss}; }\n`;
@@ -1016,7 +1150,7 @@ export async function renderJob(job: RenderJob, opts: RenderOptions): Promise<Re
     } else {
       resultFile = path.join(jobDir, "output.html");
       await inlineHtmlAssets(jobDir, resultFile);
-      await decoratePreviewHtml(resultFile, job.markdown);
+      await decoratePreviewHtml(resultFile, job.markdown, jobDir, env.uploadsDir);
     }
 
     /* 5. Post-traitement : validation + déplacement vers RESULTS_DIR. */

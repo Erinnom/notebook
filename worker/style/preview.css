@@ -135,6 +135,23 @@ body {
   text-align: right;
 }
 
+/* Côté droit de l'entête : marquage + petit logo (`logo-header:`) —
+   parité avec \fancyhead[R] du template (rightmark puis \hspace{0.8em}
+   puis \includegraphics[height=0.6cm]). */
+.nb-runhead-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.8em; /* \hspace{0.8em} */
+  min-width: 0;
+}
+
+.nb-runhead-logo {
+  height: 0.6cm; /* \includegraphics[height=0.6cm] */
+  width: auto;
+  max-width: 6cm;
+}
+
 .nb-runfoot {
   display: flex;
   gap: 1rem;
@@ -228,8 +245,12 @@ header#title-block-header .institution::after {
   content: "\2002\2002"; /* \quad */
 }
 
-/* Page de garde (frontmatter `titlepage:`) — tplMakeCover : filet 6pt,
-   titre 32pt en haut, auteur/institution/date en bas de page. */
+/* Page de garde (frontmatter `titlepage:`) — version SIMPLIFIÉE au titre
+   (choix utilisateur 2026-12-18) : la première page de l'aperçu rapide
+   n'affiche que le titre ; sous-titre, auteur, institution et date sont
+   retirés ICI (ils restent dans le bloc-titre des pages sans garde et
+   dans la garde du PDF). Géométrie Glacis conservée : filet 8pt, titre
+   32pt dans le tiers haut, page pleine hauteur. */
 body[data-cover='on'] header#title-block-header {
   display: flex;
   flex-direction: column;
@@ -243,21 +264,11 @@ body[data-cover='on'] header#title-block-header h1.title {
   font-size: 32pt;
 }
 
+body[data-cover='on'] header#title-block-header .subtitle,
 body[data-cover='on'] header#title-block-header .author,
 body[data-cover='on'] header#title-block-header .institution,
 body[data-cover='on'] header#title-block-header .date {
-  display: block;
-}
-
-body[data-cover='on'] header#title-block-header .author {
-  margin-top: auto;
-  font-size: 13pt;
-  color: var(--nb-ink);
-}
-
-body[data-cover='on'] header#title-block-header .author::after,
-body[data-cover='on'] header#title-block-header .institution::after {
-  content: none;
+  display: none;
 }
 
 /* ------------------------------------------------------------ titres --
