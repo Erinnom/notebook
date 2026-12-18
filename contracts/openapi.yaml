@@ -241,16 +241,18 @@ paths:
     delete:
       tags: [projects]
       operationId: deleteProject
-      summary: Supprimer un projet (documents réaffectés, jamais supprimés)
+      summary: Supprimer un projet (cascade : documents, images, partages)
       description: >-
-        Les documents du projet sont réaffectés au projet le plus ancien
-        restant du même propriétaire ou, à défaut, à un « Mes documents »
-        fraîchement créé (décision D16). Aucun document n'est supprimé.
+        La suppression d'un projet supprime son contenu EN CASCade
+        (décision utilisateur 2026-12-18) : documents du projet (y compris
+        ceux à la corbeille), leurs assets et jobs de rendu, et les partages
+        du projet. Aucun document n'est réaffecté. Les dossiers d'images
+        UPLOADS_DIR des documents supprimés sont purgés.
       security: [{ sessionCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
-        "204": { description: Projet supprimé (documents réaffectés) }
+        "204": { description: Projet supprimé (documents et partages en cascade) }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
           description: Projet introuvable (ou d'un autre utilisateur)

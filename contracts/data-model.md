@@ -115,9 +115,11 @@ CREATE INDEX IF NOT EXISTS projects_owner_updated_idx ON projects (owner_id, upd
 
 -- Rattachement d'un document à son projet. NULLABLE : les documents antérieurs
 -- restent NULL jusqu'au backfill ; toute création via l'API attribue un projet.
--- La suppression d'un projet ne supprime JAMAIS ses documents : la route les
--- réaffecte (transaction) ; SET NULL n'est qu'un filet SQL direct.
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id) ON DELETE SET NULL;
+-- La suppression d'un projet supprime ses documents EN CASCade (décision
+-- utilisateur 2026-12-18) : la route le fait explicitement (transaction
+-- unique) ; cette FK — passée ON DELETE CASCADE par la migration 004 — n'est
+-- qu'un filet pour une suppression SQL directe.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS documents_project_idx ON documents (project_id);
 
 -- Backfill (idempotent — gardes WHERE/IF NOT EXISTS) :
@@ -147,8 +149,9 @@ UPDATE documents d
 --     décroissant ; à égalité last_used_at puis id, résultat déterministe) ;
 --     les autres sont supprimés (jetons révoqués de fait) ;
 --  3. `project_id` NOT NULL, `shares_project_idx`, suppression de
---     `document_id` (cascade assurée par projects ON DELETE CASCADE +
---     réaffectation des documents ET des shares à la suppression d'un projet).
+--     `document_id` (cascade assurée par projects ON DELETE CASCADE ; à la
+--     suppression d'un projet, les shares ET les documents sont supprimés
+--     en cascade — décision utilisateur 2026-12-18).
 
 ALTER TABLE shares ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES projects(id) ON DELETE CASCADE;
 -- (rétro-migration conditionnée à la présence de `document_id` — voir le
@@ -252,10 +255,12 @@ ALTER TABLE shares DROP COLUMN IF EXISTS document_id;
   `projectId` ; backfill du même nom pour les comptes existants (migration 002).
 - **Création de document** : projet obligatoire — `projectId` explicite (propriété
   vérifiée, sinon 404) OU le projet le plus ancien de l'utilisateur (défaut).
-- **Suppression de projet** : les documents sont réaffectés au projet le plus
-  ancien restant du même propriétaire, ou à un « Mes documents » fraîchement créé
-  si c'était le dernier (transaction unique). **Jamais de suppression en cascade**
-  des documents.
+- **Suppression de projet** : **cascade** (décision utilisateur 2026-12-18 —
+  remplace la réaffectation D16 v1) : documents du projet (y compris ceux à la
+  corbeille), assets, jobs de rendu et partages sont supprimés (transaction
+  unique, `FOR UPDATE`) ; la route purge les dossiers d'images UPLOADS_DIR des
+  documents supprimés. Si c'était le dernier projet, « Mes documents » est
+  recréé à la demande au prochain `GET /api/projects` (`ensureDefaultProject`).
 - Un projet d'un autre utilisateur est indistinguable d'un projet inexistant
   (404 — pas d'énumération possible).
 

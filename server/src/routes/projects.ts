@@ -2,14 +2,18 @@
  * routes/projects.ts — /api/projects* (openapi : listProjects, createProject,
  * renameProject, deleteProject — décision D16).
  *
- * Un projet possède ses documents ; la suppression d'un projet ne supprime
- * JAMAIS ses documents (réaffectation au projet le plus ancien restant, ou au
- * « Mes documents » recréé — voir queries/projects.deleteProject).
+ * Un projet possède ses documents ; sa suppression les supprime EN CASCade
+ * (documents y compris corbeille, assets, jobs de rendu, partages du projet —
+ * décision utilisateur 2026-12-18 ; voir queries/projects.deleteProject). La
+ * route purge ensuite les dossiers d'images UPLOADS_DIR/<document> des
+ * documents supprimés.
  *
  * Confidentialité : un projet d'autrui est INDISTINGUABLE d'un projet
  * inexistant (404 partout — aucune énumération possible).
  */
 
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
@@ -85,7 +89,15 @@ export async function projectRoutes(app: FastifyInstance, deps: AppDeps): Promis
     const id = routeParams<{ id: string }>(request).id;
     const existing = await getProject(pool, id);
     if (!existing || existing.owner_id !== user.userId) throw notFound("Projet introuvable");
-    await deleteProject(pool, id);
+    const { documentIds } = await deleteProject(pool, id);
+    // Purge des dossiers d'images des documents supprimés (storage_path
+    // déterministe par document : UPLOADS_DIR/<document_id>/…). Best effort
+    // après COMMIT : en cas d'échec, fichiers orphelins mais suppression acquise.
+    await Promise.allSettled(
+      documentIds.map((docId) =>
+        rm(path.join(deps.config.UPLOADS_DIR, docId), { recursive: true, force: true }),
+      ),
+    );
     return reply.status(204).send();
   });
 }

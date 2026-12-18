@@ -277,10 +277,16 @@ inter-projets nulle part (liste, arborescence latérale incluse).
   (propriété vérifiée, sinon 404) ou le projet le plus ancien de l'utilisateur
   par défaut. **Déplacement** : `PATCH /api/documents/:id` accepte `projectId`
   (au moins un champ avec `title`).
-- **Suppression de projet** : les documents sont réaffectés au projet le plus
-  ancien restant, ou à un « Mes documents » recréé si c'était le dernier
-  (transaction unique, `FOR UPDATE`) — **jamais de cascade** sur les documents ;
-  la FK `ON DELETE SET NULL` n'est qu'un filet pour une suppression SQL directe.
+- **Suppression de projet** : **cascade** (décision utilisateur 2026-12-18 —
+  remplace la réaffectation v1 ci-dessous) : documents du projet (y compris
+  ceux à la corbeille), assets, jobs de rendu et partages du projet sont
+  supprimés (transaction unique, `FOR UPDATE`) ; la route purge les dossiers
+  d'images UPLOADS_DIR/<document>. FK `documents.project_id` passée
+  `ON DELETE CASCADE` (migration 004) — filet pour une suppression SQL
+  directe. Si c'était le dernier projet, « Mes documents » est recréé à la
+  demande au prochain `GET /api/projects`.
+  (v1, remplacée : réaffectation au projet le plus ancien restant, jamais de
+  cascade sur les documents.)
 - **Confidentialité** : projet d'autrui → 404 (indistinguable d'un inexistant).
 - **Front** : « Mes Projets » (`/dashboard`) : créer/renommer/supprimer (avec
   confirmation) ; vue projet : documents du projet + « Nouveau document » (crée

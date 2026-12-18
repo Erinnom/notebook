@@ -66,8 +66,8 @@ Volumes nommés : `db-data`, `redis-data`, `uploads` (server rw / worker ro),
 - **Couche projets** (décision D16) : `/api/projects` (lister/créer/renommer/supprimer)
   et rattachement des documents (`documents.project_id`, création avec projet
   explicite ou défaut « Mes documents » créé à la demande, déplacement via
-  `PATCH /api/documents/:id`) ; la suppression d'un projet réaffecte ses documents
-  (jamais de cascade — data-model §2.6).
+  `PATCH /api/documents/:id`) ; la suppression d'un projet supprime son contenu
+  en cascade (documents, images, jobs de rendu, partages — data-model §2.6).
 - **Hocuspocus 4** (mode attaché, crossws) : synchronisation Yjs temps réel sur `/collab`,
   Awareness (curseurs), persistance `yjs_state` via les hooks de premier niveau
   `onLoadDocument` (`applyUpdateV2`) / `onStoreDocument` (`encodeStateAsUpdateV2` +

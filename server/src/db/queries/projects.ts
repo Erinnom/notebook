@@ -70,15 +70,20 @@ export async function renameProject(pool: Pool, id: string, name: string): Promi
 }
 
 /**
- * Supprime un projet et RÉAFFECTE ses documents (jamais de suppression en
- * cascade) : vers le projet le plus ancien restant du même propriétaire ou,
- * à défaut, vers un « Mes documents » fraîchement créé. Transaction unique
- * (réaffectation + suppression) ; `FOR UPDATE` sérialise les delete concurrents.
+ * Supprime un projet et son contenu EN CASCade (décision utilisateur
+ * 2026-12-18 — remplace la réaffectation D16 v1) : documents du projet (y
+ * compris ceux à la corbeille), leurs assets et jobs de rendu (cascade DB
+ * depuis documents) et partages du projet. Transaction unique ; `FOR UPDATE`
+ * sérialise les delete concurrents.
+ *
+ * Retourne les ids des documents supprimés : la route purge ensuite leurs
+ * dossiers d'images sous UPLOADS_DIR (le système de fichiers vit hors
+ * transaction — best effort après COMMIT).
  */
 export async function deleteProject(
   pool: Pool,
   id: string,
-): Promise<{ deleted: boolean; targetProjectId: string | null; reassigned: number }> {
+): Promise<{ deleted: boolean; documentIds: string[] }> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -89,37 +94,21 @@ export async function deleteProject(
     const project = rows[0];
     if (!project) {
       await client.query("COMMIT");
-      return { deleted: false, targetProjectId: null, reassigned: 0 };
+      return { deleted: false, documentIds: [] };
     }
 
-    // Projet le plus ancien restant du même propriétaire.
-    const { rows: remaining } = await client.query<{ id: string }>(
-      `SELECT id FROM projects
-        WHERE owner_id = $1 AND id <> $2
-        ORDER BY created_at ASC, id ASC
-        LIMIT 1`,
-      [project.owner_id, id],
+    const docs = await client.query<{ id: string }>(
+      "SELECT id FROM documents WHERE project_id = $1",
+      [id],
     );
-    let targetId = remaining[0]?.id ?? null;
-    if (!targetId) {
-      // Dernier projet : on recrée le projet par défaut pour les documents.
-      const { rows: created } = await client.query<{ id: string }>(
-        "INSERT INTO projects (owner_id, name) VALUES ($1, 'Mes documents') RETURNING id",
-        [project.owner_id],
-      );
-      targetId = created[0]!.id;
-    }
-
-    const moved = await client.query(
-      "UPDATE documents SET project_id = $2 WHERE project_id = $1",
-      [id, targetId],
-    );
-    // Les partages suivent les documents (D17 : un partage porte sur le
-    // projet) — sinon la FK ON DELETE CASCADE les aurait supprimés.
-    await client.query("UPDATE shares SET project_id = $2 WHERE project_id = $1", [id, targetId]);
+    // Les assets et render_jobs suivent les documents (ON DELETE CASCADE).
+    await client.query("DELETE FROM documents WHERE project_id = $1", [id]);
+    // Les partages portent sur le projet (D17) — la FK CASCADE du projet les
+    // emporterait quand même ; suppression explicite pour la clarté.
+    await client.query("DELETE FROM shares WHERE project_id = $1", [id]);
     await client.query("DELETE FROM projects WHERE id = $1", [id]);
     await client.query("COMMIT");
-    return { deleted: true, targetProjectId: targetId, reassigned: moved.rowCount ?? 0 };
+    return { deleted: true, documentIds: docs.rows.map((r) => r.id) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;

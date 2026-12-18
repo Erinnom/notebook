@@ -4,8 +4,9 @@
  *  - CRUD projets (création, renommage, validations) ;
  *  - documents rattachés à la création (projet explicite OU défaut) ;
  *  - déplacement d'un document (PATCH projectId) + filtre de liste ;
- *  - suppression d'un projet : réaffectation des documents (jamais en
- *    cascade), « Mes documents » recréé si dernier projet ;
+ *  - suppression d'un projet : CASCade (documents y compris corbeille,
+ *    assets, partages supprimés — décision utilisateur 2026-12-18),
+ *    « Mes documents » recréé à la demande si dernier projet ;
  *  - backfill de la migration 002 (comptes/documents existants).
  *
  * Conteneurs réels (nb-pg / nb-redis) via la fixture partagée.
@@ -13,6 +14,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import crypto from "node:crypto";
+import path from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { runMigrations } from "../src/db/migrate.js";
 import {
   apiCall,
@@ -228,7 +231,7 @@ describe("couche projets", () => {
 
   /* ------------------------------------------------- suppression projet */
 
-  it("suppression d'un projet : documents réaffectés, jamais supprimés", async () => {
+  it("suppression d'un projet : cascade — documents, assets et partages supprimés", async () => {
     const mesDocs = (await listProjects(alice))[0]!; // le plus ancien
     const alpha = await createProject(alice, "Alpha");
     const beta = await createProject(alice, "Beta");
@@ -246,49 +249,81 @@ describe("couche projets", () => {
     const alphaDocId = (docAlpha.json() as { id: string }).id;
     const betaDocId = (docBeta.json() as { id: string }).id;
 
-    // Suppression d'Alpha → son document rejoint le projet le plus ancien
-    // RESTANT (« Mes documents »), pas Beta.
+    // Un asset sur Doc Alpha (ligne DB + fichier sous UPLOADS_DIR/<doc>/) :
+    // la cascade doit emporter les deux.
+    const assetId = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO assets (id, document_id, filename, mime, byte_size, sha256, storage_path)
+       VALUES ($1, $2, 'a.png', 'image/png', 3, decode('010203', 'hex'), $3)`,
+      [assetId, alphaDocId, `uploads/${alphaDocId}/${assetId}.png`],
+    );
+    const assetDir = path.join(env.config.UPLOADS_DIR, alphaDocId);
+    await mkdir(assetDir, { recursive: true });
+    await writeFile(path.join(assetDir, `${assetId}.png`), Buffer.from([1, 2, 3]));
+
+    // Un partage par projet (D17 : le partage porte sur le projet).
+    const shareAlpha = await apiCall(app, "POST", `/api/projects/${alpha}/shares`, {
+      session: alice,
+      body: { role: "read" },
+    });
+    expect(shareAlpha.statusCode).toBe(201);
+    const shareBeta = await apiCall(app, "POST", `/api/projects/${beta}/shares`, {
+      session: alice,
+      body: { role: "read" },
+    });
+    expect(shareBeta.statusCode).toBe(201);
+
+    // Suppression d'Alpha → son contenu disparaît ; Beta est intact.
     const deleted = await apiCall(app, "DELETE", `/api/projects/${alpha}`, { session: alice });
     expect(deleted.statusCode).toBe(204);
 
-    const still = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
-    expect(still.statusCode).toBe(200);
-    expect((still.json() as { projectId: string }).projectId).toBe(mesDocs.id);
+    // Doc Alpha : PLUS du tout (ni réaffecté, ni en corbeille).
+    const gone = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
+    expect(gone.statusCode).toBe(404);
+    // Doc Beta : intact.
+    const kept = await apiCall(app, "GET", `/api/documents/${betaDocId}`, { session: alice });
+    expect(kept.statusCode).toBe(200);
 
+    // Asset : ligne DB supprimée (cascade depuis documents) ET dossier
+    // d'images purgé du système de fichiers par la route.
+    const assetRows = await pool.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM assets WHERE document_id = $1",
+      [alphaDocId],
+    );
+    expect(assetRows.rows[0]!.n).toBe("0");
+    await expect(stat(assetDir)).rejects.toMatchObject({ code: "ENOENT" });
+
+    // Partages : celui d'Alpha disparaît avec le projet, celui de Beta reste.
+    const sharesAlpha = await pool.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM shares WHERE project_id = $1",
+      [alpha],
+    );
+    expect(sharesAlpha.rows[0]!.n).toBe("0");
+    const sharesBeta = await pool.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM shares WHERE project_id = $1",
+      [beta],
+    );
+    expect(sharesBeta.rows[0]!.n).toBe("1");
+
+    // Projets restants : Beta (1 document) et « Mes documents » (0).
     const remaining = await listProjects(alice);
     expect(remaining.map((p) => p.name).sort()).toEqual(["Beta", "Mes documents"]);
-    const mesDocsAfter = remaining.find((p) => p.id === mesDocs.id)!;
-    expect(mesDocsAfter.documentCount).toBe(1); // « Doc Alpha » réaffecté.
+    const betaAfter = remaining.find((p) => p.id === beta)!;
+    expect(betaAfter.documentCount).toBe(1);
 
-    // Suppression de « Mes documents » → « Doc Alpha » rejoint le projet le
-    // plus ancien restant (Beta).
-    const secondDeleted = await apiCall(app, "DELETE", `/api/projects/${mesDocs.id}`, { session: alice });
-    expect(secondDeleted.statusCode).toBe(204);
-    const alphaDoc = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
-    expect(alphaDoc.statusCode).toBe(200); // JAMAIS supprimé en cascade.
-    expect((alphaDoc.json() as { projectId: string }).projectId).toBe(beta);
-
-    // Suppression du DERNIER projet (Beta) : un « Mes documents » neuf est
-    // recréé et les deux documents (« Doc Beta » ET « Doc Alpha » réaffecté
-    // à Beta à l'étape précédente) y sont réaffectés.
+    // Suppression des DEUX derniers projets → plus aucun projet ; le prochain
+    // GET recrée « Mes documents » à la demande (ensureDefaultProject).
+    await apiCall(app, "DELETE", `/api/projects/${mesDocs.id}`, { session: alice });
     const lastDeleted = await apiCall(app, "DELETE", `/api/projects/${beta}`, { session: alice });
     expect(lastDeleted.statusCode).toBe(204);
 
-    const afterLast = await listProjects(alice);
-    expect(afterLast).toHaveLength(1);
-    const recreated = afterLast[0]!;
-    expect(recreated.name).toBe("Mes documents");
-
-    const betaDoc = await apiCall(app, "GET", `/api/documents/${betaDocId}`, { session: alice });
-    expect(betaDoc.statusCode).toBe(200); // JAMAIS supprimé en cascade.
-    expect((betaDoc.json() as { projectId: string }).projectId).toBe(recreated.id);
-    const alphaDocAgain = await apiCall(app, "GET", `/api/documents/${alphaDocId}`, { session: alice });
-    expect(alphaDocAgain.statusCode).toBe(200);
-    expect((alphaDocAgain.json() as { projectId: string }).projectId).toBe(recreated.id);
-    expect(recreated.documentCount).toBe(2);
+    const afterAll = await listProjects(alice);
+    expect(afterAll).toHaveLength(1);
+    expect(afterAll[0]!.name).toBe("Mes documents");
+    expect(afterAll[0]!.documentCount).toBe(0);
 
     // Suppression d'un projet déjà supprimé → 404.
-    const twice = await apiCall(app, "DELETE", `/api/projects/${beta}`, { session: alice });
+    const twice = await apiCall(app, "DELETE", `/api/projects/${alpha}`, { session: alice });
     expect(twice.statusCode).toBe(404);
   });
 
