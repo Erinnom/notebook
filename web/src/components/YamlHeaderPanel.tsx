@@ -237,6 +237,14 @@ export function YamlHeaderPanel({ yaml, onClose, onSave }: YamlHeaderPanelProps)
             <Field label="Logo (id d'asset ou chemin)" htmlFor="yaml-logo">
               <input id="yaml-logo" type="text" value={draft.logo} onChange={onText('logo')} />
             </Field>
+            <Field label="Logo d'en-tête (petit logo, id d'asset ou chemin)" htmlFor="yaml-logo-header">
+              <input
+                id="yaml-logo-header"
+                type="text"
+                value={draft.logoHeader}
+                onChange={onText('logoHeader')}
+              />
+            </Field>
             <Field label="Thème" htmlFor="yaml-theme">
               <select id="yaml-theme" value={draft.theme} onChange={onText('theme')}>
                 <option value="">— (thème par défaut)</option>

@@ -71,6 +71,7 @@ export interface FrontmatterFields {
   accent: string;
   lang: string;
   logo: string;
+  logoHeader: string;
   theme: string;
   // Avancé
   changelogTitle: string;
@@ -98,6 +99,7 @@ export function emptyFields(): FrontmatterFields {
     accent: '',
     lang: '',
     logo: '',
+    logoHeader: '',
     theme: '',
     changelogTitle: '',
   };
@@ -125,7 +127,8 @@ export function emptyFields(): FrontmatterFields {
  *   dérivent le reste (babel-lang, shorthands…).
  *
  * Titre, sous-titre, auteur(s), institution, version, confidentialité,
- * copyright, abstract, accent, logo, thème, changelog : RESTENT VIDES — le
+ * copyright, abstract, accent, logo, logo-header, thème, changelog :
+ * RESTENT VIDES — le
  * template les affiche vides (`\title{$title$}`, `\author{$for(author)…}`) ;
  * l'accent retombe sur la palette du thème et le thème sur `default`
  * (clé `theme:` hors allowlist → repli côté worker).
@@ -332,6 +335,7 @@ const KNOWN_KEYS = new Set([
   'accent',
   'lang',
   'logo',
+  'logo-header',
   'theme',
   'changelog-title',
 ]);
@@ -404,6 +408,9 @@ export function parseFields(markdown: string): FrontmatterFields {
       case 'logo':
         fields.logo = entryScalar(entry);
         break;
+      case 'logo-header':
+        fields.logoHeader = entryScalar(entry);
+        break;
       case 'theme':
         fields.theme = entryScalar(entry);
         break;
@@ -468,6 +475,7 @@ const CANONICAL_ORDER: Array<{ key: string; field: keyof FrontmatterFields }> = 
   { key: 'accent', field: 'accent' },
   { key: 'lang', field: 'lang' },
   { key: 'logo', field: 'logo' },
+  { key: 'logo-header', field: 'logoHeader' },
   { key: 'theme', field: 'theme' },
   { key: 'changelog-title', field: 'changelogTitle' },
 ];

@@ -52,7 +52,7 @@ const YAML_INNER = [
   'toc-depth: 2',
   'accent: \'#2456A6\'',
   'theme: sobre',
-  'logo-header: true',
+  'logo-header: assets/entete.png',
   'custom-key: garder-moi',
 ].join('\n');
 
@@ -86,6 +86,7 @@ describe('frontmatter — parse', () => {
     expect(fields.tocDepth).toBe('2');
     expect(fields.accent).toBe('#2456A6');
     expect(fields.theme).toBe('sobre');
+    expect(fields.logoHeader).toBe('assets/entete.png');
   });
 
   it('parse un YAML interne (sans délimiteurs) via parseFieldsFromYaml', () => {
@@ -139,8 +140,9 @@ describe('frontmatter — sérialisation (round-trip via la Y.Map)', () => {
     const yaml = serializeYaml(fields, YAML_INNER);
     expect(yaml).not.toBeNull();
     // Clés inconnues conservées intactes.
-    expect(yaml).toContain('logo-header: true');
     expect(yaml).toContain('custom-key: garder-moi');
+    // Clé connue `logo-header` : position d'origine + valeur préservée.
+    expect(yaml).toContain('logo-header: assets/entete.png');
     // Le YAML interne ne porte PAS de délimiteurs (il vit dans la Y.Map).
     expect(yaml?.startsWith('---')).toBe(false);
     expect(yaml?.endsWith('---')).toBe(false);
