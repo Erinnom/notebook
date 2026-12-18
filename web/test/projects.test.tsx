@@ -132,18 +132,18 @@ describe('ProjectsPage (« Mes Projets »)', () => {
     await waitFor(() => expect(screen.getByText('Mes docs')).toBeTruthy());
   });
 
-  it('suppression : confirmation puis DELETE (documents conservés côté server)', async () => {
+  it('suppression : confirmation puis DELETE (cascade côté server)', async () => {
     stubConfirm(true);
     vi.mocked(api.listProjects).mockResolvedValue({ items: [PROJECT, OTHER_PROJECT] });
     vi.mocked(api.deleteProject).mockResolvedValue(undefined);
     renderProjects();
 
-    // Projet porteur d'un document : la confirmation mentionne la conservation.
+    // Projet porteur d'un document : la confirmation annonce la suppression.
     await waitFor(() => expect(screen.getByTestId(`project-delete-${OTHER_PROJECT_ID}`)).toBeTruthy());
     fireEvent.click(screen.getByTestId(`project-delete-${OTHER_PROJECT_ID}`));
 
     await waitFor(() => expect(api.deleteProject).toHaveBeenCalledWith(OTHER_PROJECT_ID));
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('conservés'));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('supprimés définitivement'));
   });
 
   it('suppression : confirmation refusée → aucun appel', async () => {

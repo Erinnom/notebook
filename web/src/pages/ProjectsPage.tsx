@@ -5,8 +5,9 @@
  * l'utilisateur (nom, nombre de documents, date de modification — tri :
  * modification décroissante, côté server), et permet de créer, renommer et
  * supprimer des projets. Le clic sur un projet ouvre sa vue
- * (`/projects/:id`) ; la suppression d'un projet ne supprime JAMAIS ses
- * documents (réaffectation côté server — openapi deleteProject).
+ * (`/projects/:id`) ; la suppression d'un projet supprime son contenu en
+ * cascade (documents, images, partages — décision utilisateur 2026-12-18,
+ * openapi deleteProject).
  *
  * Le projet par défaut « Mes documents » est créé à la demande par le server
  * (premier GET /api/projects) : la liste n'est jamais vide pour un compte
@@ -92,7 +93,7 @@ export function ProjectsPage() {
     const message =
       documents === 0
         ? `Supprimer le projet « ${project.name} » ?`
-        : `Supprimer le projet « ${project.name} » ? Ses ${documents} document(s) seront conservés (réaffectés à un autre projet).`;
+        : `Supprimer le projet « ${project.name} » ? Ses ${documents} document(s) seront supprimés définitivement, avec leurs images et partages.`;
     if (!window.confirm(message)) return;
     setError(null);
     try {
