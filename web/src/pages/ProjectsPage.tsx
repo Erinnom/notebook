@@ -56,6 +56,10 @@ export function ProjectsPage() {
   /** Identifiant du projet en cours de renommage (saisie en ligne). */
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  /** Création en vol : fige le formulaire (pas de double POST). */
+  const [submitting, setSubmitting] = useState(false);
+  /** Suppression en vol : fige la ligne concernée (pas de double DELETE). */
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const { toasts, push, dismiss } = useToasts();
   const showSkeleton = useDelayedFlag(projects === null);
@@ -82,15 +86,19 @@ export function ProjectsPage() {
 
   const handleCreate = async (): Promise<void> => {
     const name = newName.trim();
-    if (name === '') return;
+    if (name === '' || submitting) return;
     setError(null);
+    setSubmitting(true);
     try {
       await api.createProject({ name });
       setNewName('');
       setCreating(false);
+      push(`Projet « ${name} » créé.`, 'success');
       await load();
     } catch (createError) {
       push(errorMessage(createError));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -117,11 +125,15 @@ export function ProjectsPage() {
         : `Supprimer le projet « ${project.name} » ? Ses ${documents} document(s) seront supprimés définitivement, avec leurs images et partages.`;
     if (!window.confirm(message)) return;
     setError(null);
+    setDeletingId(project.id);
     try {
       await api.deleteProject(project.id);
+      push('Projet supprimé.', 'success');
       await load();
     } catch (deleteError) {
       push(errorMessage(deleteError));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -144,6 +156,7 @@ export function ProjectsPage() {
               type="text"
               value={newName}
               maxLength={80}
+              disabled={submitting}
               onChange={(event) => setNewName(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') void handleCreate();
@@ -155,7 +168,12 @@ export function ProjectsPage() {
               data-testid="new-project-name"
             />
           </div>
-          <Button variant="primary" onClick={() => void handleCreate()} data-testid="project-create-submit">
+          <Button
+            variant="primary"
+            onClick={() => void handleCreate()}
+            disabled={submitting}
+            data-testid="project-create-submit"
+          >
             Créer
           </Button>
           <Button
@@ -163,6 +181,7 @@ export function ProjectsPage() {
               setCreating(false);
               setNewName('');
             }}
+            disabled={submitting}
           >
             Annuler
           </Button>
@@ -232,6 +251,7 @@ export function ProjectsPage() {
             <span className="nb-spacer" style={{ flex: 1 }} />
             <Button
               small
+              disabled={deletingId === project.id}
               onClick={() => {
                 setRenamingId(project.id);
                 setRenameValue(project.name);
@@ -242,6 +262,7 @@ export function ProjectsPage() {
             </Button>
             <Button
               small
+              disabled={deletingId === project.id}
               onClick={() => void handleDelete(project)}
               data-testid={`project-delete-${project.id}`}
             >

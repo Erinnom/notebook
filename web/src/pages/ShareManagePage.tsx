@@ -80,7 +80,7 @@ export function ShareManagePage() {
     try {
       await api.revokeShare(id, share.id);
       setShares((previous) => previous.filter((item) => item.id !== share.id));
-      push('Partage révoqué — les connexions concernées sont coupées.');
+      push('Partage révoqué — les connexions concernées sont coupées.', 'success');
     } catch (error) {
       push(errorMessage(error));
     }
@@ -89,7 +89,7 @@ export function ShareManagePage() {
   const handleCopy = async (text: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text);
-      push('Lien copié.');
+      push('Lien copié.', 'success');
     } catch {
       push('Copie impossible — sélectionnez le lien manuellement.');
     }

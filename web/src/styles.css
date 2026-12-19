@@ -500,6 +500,14 @@ textarea,
   border-radius: var(--radius-sm);
 }
 
+/* Variante succès : même structure, palette positive (tokens --nb-ok déjà
+   validés contraste WCAG dans les deux schémas). */
+.nb-toast--success {
+  border-color: var(--nb-ok);
+  background: var(--nb-ok-bg);
+  color: var(--nb-ok);
+}
+
 .nb-spinner-wrap {
   display: inline-flex;
   align-items: center;

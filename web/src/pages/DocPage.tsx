@@ -314,7 +314,7 @@ export function DocPage() {
       if (serialized === null) clearYaml(bundle.meta);
       else applyYaml(bundle.meta, serialized);
       setYamlOpen(false);
-      push('En-tête YAML enregistré.');
+      push('En-tête YAML enregistré.', 'success');
     },
     [bundle, push],
   );
@@ -403,7 +403,10 @@ export function DocPage() {
             canRename={!readOnly}
             onRenamed={handleRenamed}
             onCopied={(ok) =>
-              push(ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.')
+              push(
+                ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.',
+                ok ? 'success' : 'error',
+              )
             }
           />
         ) : null}

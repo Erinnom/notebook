@@ -122,6 +122,8 @@ describe('ProjectsPage (« Mes Projets »)', () => {
 
     await waitFor(() => expect(api.createProject).toHaveBeenCalledWith({ name: 'Alpha' }));
     await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy());
+    // Retour positif de l'action (toast de succès).
+    await waitFor(() => expect(screen.getByText('Projet « Alpha » créé.')).toBeTruthy());
   });
 
   it('renommage en ligne : PATCH puis rechargement', async () => {
@@ -154,6 +156,8 @@ describe('ProjectsPage (« Mes Projets »)', () => {
 
     await waitFor(() => expect(api.deleteProject).toHaveBeenCalledWith(OTHER_PROJECT_ID));
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('supprimés définitivement'));
+    // Retour positif de l'action (toast de succès).
+    await waitFor(() => expect(screen.getByText('Projet supprimé.')).toBeTruthy());
   });
 
   it('suppression : confirmation refusée → aucun appel', async () => {

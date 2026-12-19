@@ -1,14 +1,18 @@
 /**
- * Toasts d'erreur : file transiente (auto-dismiss) pour les échecs asynchrones
- * (perte de connexion WS, échec de rendu…). Les erreurs de formulaire restent
- * inline (Field/ErrorNotice).
+ * Toasts transients (auto-dismiss) pour les issues asynchrones. Deux
+ * genres : `error` (défaut — échecs : perte de connexion WS, échec de
+ * rendu…) et `success` (action aboutie : copie, enregistrement, création).
+ * Les erreurs de formulaire restent inline (Field/ErrorNotice).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+export type ToastKind = 'error' | 'success';
+
 export interface Toast {
   id: number;
   message: string;
+  kind: ToastKind;
 }
 
 const AUTO_DISMISS_MS = 6000;
@@ -28,9 +32,9 @@ export function useToasts() {
   }, []);
 
   const push = useCallback(
-    (message: string): void => {
+    (message: string, kind: ToastKind = 'error'): void => {
       const id = nextId.current++;
-      setToasts((current) => [...current.slice(-4), { id, message }]);
+      setToasts((current) => [...current.slice(-4), { id, message, kind }]);
       timers.current.set(
         id,
         setTimeout(() => dismiss(id), AUTO_DISMISS_MS),
@@ -55,7 +59,11 @@ export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: 
   return (
     <div className="nb-toasts" aria-live="polite">
       {toasts.map((toast) => (
-        <div key={toast.id} className="nb-toast" role="alert">
+        <div
+          key={toast.id}
+          className={toast.kind === 'success' ? 'nb-toast nb-toast--success' : 'nb-toast'}
+          role={toast.kind === 'success' ? 'status' : 'alert'}
+        >
           <span>{toast.message}</span>
           <button type="button" aria-label="Fermer" onClick={() => onDismiss(toast.id)}>
             ✕
