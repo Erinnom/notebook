@@ -251,6 +251,23 @@ textarea,
   flex-direction: column;
 }
 
+/* Transitions de page (skill ux-polish) : chaque changement de route monte
+   un nouvel élément (page ≠ composant) → le fondu d'entrée se déclenche
+   seul. Uniforme pour TOUTES les navigations (lien, back/forward,
+   redirections programmatiques) — l'API View Transition ne couvrirait que
+   les navigations explicites. Opacité uniquement, 200 ms ; le média
+   `prefers-reduced-motion` global le comprime à néant sans perdre le
+   retour utilisateur. Le focus est déjà déplacé vers #contenu (AppShell). */
+.nb-app-content > * {
+  animation: nb-page-in var(--motion-normal) var(--ease-out);
+}
+
+@keyframes nb-page-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .nb-topbar {
   display: flex;
   align-items: center;
@@ -1214,11 +1231,21 @@ textarea,
   border: 1px solid var(--nb-border);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
-  transition: border-color var(--motion-fast) var(--ease-out);
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
-.nb-project-item:hover {
-  border-color: var(--nb-border-strong);
+/* Survol « lift » : micro-élévation + ombre discrète. Restreint aux
+   vrais pointeurs (`hover: hover`) — sur tactile le :hover reste collé
+   après le tap et donnerait un relevé fantôme. */
+@media (hover: hover) {
+  .nb-project-item:hover {
+    border-color: var(--nb-border-strong);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+  }
 }
 
 .nb-project-item a {
