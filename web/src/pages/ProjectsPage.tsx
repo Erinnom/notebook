@@ -20,12 +20,32 @@ import { Link } from 'react-router';
 import { api } from '../api';
 import { errorMessage } from '../api/client';
 import type { ProjectSummary } from '../api/types';
-import { Button, ErrorNotice, Spinner } from '../components/ui';
+import { Button, ErrorNotice } from '../components/ui';
 import { useToasts, ToastStack } from '../components/Toast';
 
 function formatDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('fr-FR');
+}
+
+/**
+ * Drapeau retardé (perceived performance) : un chargement qui se résout
+ * avant `delayMs` ne montre RIEN (un spinner fugitif est plus stressant
+ * qu'apaisant) ; au-delà, le squelette — calé sur le gabarit de la liste —
+ * prend le relais. La bascule évite aussi le saut de mise en page : le
+ * squelette occupe exactement la zone de la liste réelle (zéro CLS).
+ */
+function useDelayedFlag(active: boolean, delayMs = 300): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShown(false);
+      return;
+    }
+    const timer = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return shown;
 }
 
 export function ProjectsPage() {
@@ -38,6 +58,7 @@ export function ProjectsPage() {
   const [renameValue, setRenameValue] = useState('');
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const { toasts, push, dismiss } = useToasts();
+  const showSkeleton = useDelayedFlag(projects === null);
 
   const load = useCallback(async (): Promise<void> => {
     setError(null);
@@ -151,10 +172,34 @@ export function ProjectsPage() {
       <ErrorNotice message={error} />
       <ToastStack toasts={toasts} onDismiss={dismiss} />
 
-      {projects === null ? <Spinner /> : null}
+      {projects === null && showSkeleton ? (
+        /* Squelette retardé : trois lignes calées sur le gabarit réel
+           (.nb-project-item) — aucune mise en page à réserver avant. */
+        <ul className="nb-project-list" aria-hidden="true" data-testid="project-skeleton">
+          {[0, 1, 2].map((index) => (
+            <li key={index} className="nb-project-item">
+              <span className="nb-skeleton-bar nb-skeleton-bar--title" />
+              <span className="nb-skeleton-bar nb-skeleton-bar--meta" />
+              <span className="nb-spacer" />
+              <span className="nb-skeleton-bar nb-skeleton-bar--btn" />
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {projects !== null && projects.length === 0 ? (
-        <p className="nb-muted">Aucun projet. Créez-en un avec « Nouveau projet ».</p>
+        /* État vide conçu : titre + une phrase + UNE action primaire —
+           jamais un simple « aucun résultat » abandonné à lui seul. */
+        <div className="nb-empty" data-testid="projects-empty">
+          <h2>Aucun projet pour l'instant</h2>
+          <p className="nb-muted">
+            Un projet regroupe vos documents, images et partages. Créez votre premier projet pour
+            commencer.
+          </p>
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            Nouveau projet
+          </Button>
+        </div>
       ) : null}
 
       <ul className="nb-project-list" data-testid="project-list">

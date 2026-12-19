@@ -9,7 +9,7 @@
  * API mockée, MemoryRouter — même pattern que tree-sidebar.test.tsx.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -96,6 +96,16 @@ describe('ProjectsPage (« Mes Projets »)', () => {
     // Compte de documents affiché (singulier français : « 1 document », « 0 document »).
     expect(screen.getByText(/1 document ·/)).toBeTruthy();
     expect(screen.getByText(/0 document ·/)).toBeTruthy();
+  });
+
+  it('liste vide : état vide conçu — titre, phrase, action primaire', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue({ items: [] });
+    renderProjects();
+
+    await waitFor(() => expect(screen.getByTestId('projects-empty')).toBeTruthy());
+    const empty = screen.getByTestId('projects-empty');
+    expect(within(empty).getByRole('heading', { name: 'Aucun projet pour l\'instant' })).toBeTruthy();
+    expect(within(empty).getByRole('button', { name: 'Nouveau projet' })).toBeTruthy();
   });
 
   it('création : formulaire en ligne → POST /api/projects puis rechargement', async () => {

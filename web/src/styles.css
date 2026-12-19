@@ -1224,6 +1224,63 @@ textarea,
   white-space: nowrap;
 }
 
+/* Squelette de chargement (perceived performance) : barres calées sur le
+   gabarit réel des lignes de projet, pulsation par OPACITÉ uniquement
+   (composited). Le média `prefers-reduced-motion` global ci-dessous
+   fige l'animation — le placeholder reste lisible, sans scintillement. */
+.nb-skeleton-bar {
+  display: inline-block;
+  height: 1rem;
+  border-radius: var(--radius-sm);
+  background: light-dark(var(--pl-gray-100), var(--pl-gray-800));
+  animation: nb-skeleton-pulse 1.2s var(--ease-out) infinite alternate;
+}
+
+.nb-skeleton-bar--title {
+  width: 10rem;
+}
+
+.nb-skeleton-bar--meta {
+  width: 14rem;
+  height: 0.75rem;
+}
+
+.nb-skeleton-bar--btn {
+  width: 5.5rem;
+  height: 1.5rem;
+}
+
+@keyframes nb-skeleton-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* État vide conçu : titre + une phrase + une action primaire (skill
+   ux-polish). Carte en pointillés — surface disponible, pas une erreur. */
+.nb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: center;
+  border: 1px dashed var(--nb-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-6) var(--space-4);
+}
+
+.nb-empty h2 {
+  margin: 0;
+}
+
+.nb-empty p {
+  margin: 0;
+  max-width: 34rem;
+}
+
 /* Saisie en ligne de création / renommage d'un projet. */
 .nb-project-rename {
   font: inherit;
