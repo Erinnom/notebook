@@ -241,24 +241,22 @@ export function DocPage() {
     }
   }, [doc, navigate, push]);
 
-  // ---- corbeille (suppression du document ouvert) ----------------------------
-  // La vue liste « Mes documents » ayant disparu (D17), la suppression vit
-  // dans la page document : après DELETE, la redirection `/projects/:id`
-  // ouvre le document le plus récemment modifié restant — ou en crée un si
-  // le projet est vidé (logique D17 réutilisée).
-  const [deletingDoc, setDeletingDoc] = useState(false);
-  const handleDeleteDoc = useCallback(async (): Promise<void> => {
-    if (!doc) return;
-    if (!window.confirm(`Mettre « ${doc.title} » à la corbeille ?`)) return;
-    setDeletingDoc(true);
-    try {
-      await api.deleteDocument(doc.id);
-      navigate(doc.projectId ? `/projects/${doc.projectId}` : '/dashboard');
-    } catch (error) {
-      push(errorMessage(error));
-      setDeletingDoc(false);
-    }
-  }, [doc, navigate, push]);
+  // ---- corbeille (suppression DEPUIS L'ARBORESCENCE — brief utilisateur
+  // 2026-12-20 : « plutôt que depuis l'en-tête de l'éditeur »). Le DELETE,
+  // la confirmation et l'état d'attente vivent dans TreeSidebar ; la page
+  // ne fait que réagir : document OUVERT supprimé → redirection
+  // `/projects/:id` (la logique D17 ouvre le document restant ou en crée
+  // un si le projet est vidé) ; autre document → toast de succès.
+  const handleDocumentDeleted = useCallback(
+    (deletedId: string): void => {
+      if (doc && deletedId === doc.id) {
+        navigate(doc.projectId ? `/projects/${doc.projectId}` : '/dashboard');
+      } else {
+        push('Document mis à la corbeille.', 'success');
+      }
+    },
+    [doc, navigate, push],
+  );
 
   // ---- export PDF ------------------------------------------------------------
   const handleExportPdf = useCallback(async (): Promise<void> => {
@@ -341,13 +339,23 @@ export function DocPage() {
 
   return (
     <main className="nb-page nb-page--doc">
-      {/* Pas de fil d'Ariane ni de champ titre dans l'en-tête (brief utilisateur
-          2026-12-17) : le renommage vit dans l'arborescence latérale. */}
-      <div className="nb-row" style={{ marginBottom: '0.5rem' }}>
+      {/* En-tête = barre d'actions homogène (brief utilisateur 2026-12-20) :
+          tous les boutons en taille compacte, groupés par logique et séparés
+          par des filets — navigation | outils d'édition | projet | export.
+          L'export PDF est la seule action mise en avant (primaire). La
+          suppression du document a quitté l'en-tête pour l'arborescence
+          latérale ; le renommage y vit déjà (brief 2026-12-17). */}
+      <div
+        className="nb-row nb-doc-toolbar"
+        role="toolbar"
+        aria-label="Actions du document"
+        style={{ marginBottom: '0.5rem' }}
+      >
         <span className="nb-spacer" />
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
+        <span className="nb-toolbar-sep" aria-hidden="true" />
         <Button
           small
           aria-expanded={treeOpen}
@@ -359,6 +367,7 @@ export function DocPage() {
         </Button>
         {!readOnly ? (
           <>
+            <span className="nb-toolbar-sep" aria-hidden="true" />
             <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
               En-tête YAML
             </Button>
@@ -367,20 +376,17 @@ export function DocPage() {
             </Button>
           </>
         ) : null}
+        <span className="nb-toolbar-sep" aria-hidden="true" />
         <Button small onClick={() => void handleNewDoc()} disabled={creatingDoc} data-testid="new-document">
           {creatingDoc ? 'Création…' : 'Nouveau document'}
         </Button>
-        {!readOnly ? (
-          <Button small onClick={() => void handleDeleteDoc()} disabled={deletingDoc} data-testid="delete-document">
-            {deletingDoc ? 'Corbeille…' : 'Corbeille'}
-          </Button>
-        ) : null}
         {doc.projectId ? (
-          <Link className="nb-btn" to={`/share/${doc.projectId}`} data-testid="share-project">
+          <Link className="nb-btn nb-btn--small" to={`/share/${doc.projectId}`} data-testid="share-project">
             Partager
           </Link>
         ) : null}
-        <Button onClick={() => void handleExportPdf()} disabled={exporting}>
+        <span className="nb-toolbar-sep" aria-hidden="true" />
+        <Button small variant="primary" onClick={() => void handleExportPdf()} disabled={exporting}>
           {exporting ? 'Export…' : 'Exporter le PDF'}
         </Button>
       </div>
@@ -402,6 +408,8 @@ export function DocPage() {
             refreshToken={assetsRefresh}
             canRename={!readOnly}
             onRenamed={handleRenamed}
+            canDeleteDocuments={!readOnly}
+            onDocumentDeleted={handleDocumentDeleted}
             onNotify={(message, kind) => push(message, kind)}
             onCopied={(ok) =>
               push(

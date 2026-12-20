@@ -126,6 +126,15 @@ export interface TreeSidebarProps {
   canRename?: boolean;
   /** Appelé après un renommage réussi (la page met à jour ses métadonnées). */
   onRenamed?: (updated: DocumentMeta) => void;
+  /**
+   * Suppression de document depuis l'arborescence (brief utilisateur
+   * 2026-12-20 : « plutôt que depuis l'en-tête de l'éditeur ») —
+   * propriétaire seulement (DELETE exige une session) ; l'invité n'a pas
+   * la section d'actions.
+   */
+  canDeleteDocuments?: boolean;
+  /** Appelé après une suppression réussie (la page redirige ou notifie). */
+  onDocumentDeleted?: (deletedId: string) => void;
   /** Incrémenté après un upload : rafraîchit la liste des images. */
   refreshToken?: number;
   /** Retour de copie (toast) — `true` si le presse-papiers a accepté. */
@@ -148,6 +157,8 @@ export function TreeSidebar({
   onInsert,
   canRename = false,
   onRenamed,
+  canDeleteDocuments = false,
+  onDocumentDeleted,
   refreshToken = 0,
   onCopied,
   onNotify,
@@ -159,6 +170,8 @@ export function TreeSidebar({
   /** Ligne en cours de renommage (id du document) — null si aucune. */
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  /** Document en cours de suppression (attente réseau) — null si aucun. */
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   /** Image en cours de renommage (id) + valeur du champ en ligne. */
   const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null);
   const [assetRenameValue, setAssetRenameValue] = useState('');
@@ -219,6 +232,30 @@ export function TreeSidebar({
       // Échec silencieux : la ligne revient au titre précédent au prochain rendu.
     }
   }, [documents, renamingId, renameValue, onRenamed]);
+
+  // ---- suppression d'un document (corbeille douce, brief utilisateur
+  // 2026-12-20 : la suppression vit dans l'arborescence, plus dans
+  // l'en-tête de l'éditeur). La page est notifiée : si c'est le document
+  // OUVERT, elle redirige (logique D17) ; sinon elle affiche un toast.
+  const handleDocumentDelete = useCallback(
+    (target: DocumentMeta): void => {
+      if (!window.confirm(`Mettre « ${target.title} » à la corbeille ?`)) return;
+      setDeletingDocId(target.id);
+      void api
+        .deleteDocument(target.id)
+        .then(() => {
+          setDocuments((previous) =>
+            previous ? previous.filter((document) => document.id !== target.id) : previous,
+          );
+          onDocumentDeleted?.(target.id);
+        })
+        .catch(() => {
+          onNotify?.('Suppression impossible.', 'error');
+        })
+        .finally(() => setDeletingDocId(null));
+    },
+    [onDocumentDeleted, onNotify],
+  );
 
   // ---- liste des images du document ouvert --------------------------------
   // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion
@@ -358,6 +395,19 @@ export function TreeSidebar({
                           onClick={() => startRename(document)}
                         >
                           ✎
+                        </button>
+                      ) : null}
+                      {canDeleteDocuments ? (
+                        <button
+                          type="button"
+                          className="nb-tree-act nb-tree-act--danger"
+                          title="Mettre à la corbeille"
+                          aria-label={`Mettre « ${document.title} » à la corbeille`}
+                          data-testid={`tree-delete-${document.id}`}
+                          disabled={deletingDocId === document.id}
+                          onClick={() => handleDocumentDelete(document)}
+                        >
+                          {deletingDocId === document.id ? '…' : '✕'}
                         </button>
                       ) : null}
                     </li>

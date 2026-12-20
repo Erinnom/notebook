@@ -9,9 +9,14 @@
  *  b) upload d'un PNG via le dialogue « Image » existant → l'image apparaît
  *     dans l'arborescence (nom + mémo) → clic sur la ligne → insertion
  *     `![…](asset:…)` AU CURSEUR (compteur d'occurrences +1) ;
+ *  b2) renommage de l'image dans l'arborescence (✎ → Entrée) : seul le nom
+ *     d'affichage change, les références `asset:<id>` restent valables ;
  *  c) capture 1680×950 (arborescence ouverte + image uploadée) puis bascule :
  *     panneau replié, éditeur + aperçu intacts (deux blocs pleins), et
- *     l'état replié est MÉMORISÉ (rechargement de page → toujours replié).
+ *     l'état replié est MÉMORISÉ (rechargement de page → toujours replié) ;
+ *  d) suppression du document DEPUIS L'ARBORESCENCE (✕ + confirmation) :
+ *     redirection D17 vers un éditeur neuf, plus de bouton « Corbeille »
+ *     dans l'en-tête.
  *
  * Lancement (stack sur un port publié) :
  *   PUBLIC_URL=http://localhost:18080 npm test --workspace @notebook/e2e
@@ -114,6 +119,33 @@ test.describe('arborescence latérale (documents + images)', () => {
     await expect.poll(countOccurrences, { timeout: 10_000 }).toBe(2);
   });
 
+  // Renommage/suppression d'images dans l'arborescence (brief utilisateur
+  // 2026-12-20) — le renommage ne change que le nom d'AFFICHAGE : les
+  // références markdown `asset:<id>` suivent l'identifiant.
+  test('b2) renommage d\'image dans l\'arborescence (✎ → champ → Entrée)', async ({}) => {
+    const page = state.page!;
+    const row = page.locator('[data-testid="tree-assets"] li[data-testid^="tree-asset-"]').first();
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    const assetId = (await row.getAttribute('data-testid'))!.replace('tree-asset-', '');
+
+    // Actions révélées au survol, puis ✎ Renommer.
+    await row.hover();
+    await page.getByTestId(`tree-rename-asset-${assetId}`).click();
+    const input = page.getByTestId('tree-asset-rename-input');
+    await expect(input).toBeVisible();
+    await input.fill('arbre-renommee.png');
+    await input.press('Enter');
+
+    // Le nom d'affichage change ; le toast confirme.
+    await expect(row).toContainText('arbre-renommee.png', { timeout: 15_000 });
+    await expect(page.getByText('Image renommée.')).toBeVisible({ timeout: 10_000 });
+
+    // Les références markdown insérées sont inchangées : elles ciblent
+    // l'identifiant, pas le nom d'affichage.
+    const countOccurrences = makeCountMarker(page, '![arbre](asset:');
+    await expect.poll(countOccurrences, { timeout: 5_000 }).toBe(2);
+  });
+
   test('c) capture + bascule : panneau replié, blocs intacts, état mémorisé', async ({}) => {
     const page = state.page!;
 
@@ -136,6 +168,38 @@ test.describe('arborescence latérale (documents + images)', () => {
       timeout: 30_000,
     });
     await expect(page.getByTestId('tree-sidebar')).toBeHidden();
+  });
+
+  // Suppression du document DEPUIS L'ARBORESCENCE (brief utilisateur
+  // 2026-12-20 : « plutôt que depuis l'en-tête de l'éditeur »). Le bouton
+  // « Corbeille » a quitté l'en-tête ; la confirmation et le DELETE vivent
+  // dans TreeSidebar ; la page réagit : document OUVERT supprimé →
+  // redirection `/projects/:id` (D17 rouvre le projet — ici vidé → un
+  // document neuf est créé et ouvert).
+  test('d) suppression du document depuis l\'arborescence → redirection D17', async ({}) => {
+    const page = state.page!;
+    const oldDocId = state.docId!;
+
+    // Rouvrir le panneau (replié et mémorisé après le rechargement de c).
+    await page.getByTestId('toggle-tree').click();
+    await expect(page.getByTestId('tree-sidebar')).toBeVisible({ timeout: 15_000 });
+
+    // ✕ sur la ligne du document courant → confirmation native → DELETE.
+    page.once('dialog', (dialog) => dialog.accept());
+    const docRow = page.getByTestId(`tree-doc-${oldDocId}`);
+    await docRow.hover(); // révèle le bouton d'action.
+    await page.getByTestId(`tree-delete-${oldDocId}`).click();
+    await expect(page.getByTestId(`tree-doc-${oldDocId}`)).toBeHidden({ timeout: 15_000 });
+
+    // Redirection : D17 rouvre un éditeur (projet vidé → document neuf).
+    await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+    expect(page.url()).not.toContain(oldDocId);
+
+    // L'en-tête ne contient PLUS de bouton « Corbeille » (déplacé dans
+    // l'arborescence) — l'export PDF reste l'action mise en avant.
+    await expect(
+      page.getByRole('toolbar', { name: 'Actions du document' }).getByRole('button', { name: /Corbeille/ }),
+    ).toHaveCount(0);
 
     await state.context!.close();
   });

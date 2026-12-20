@@ -724,6 +724,13 @@ textarea,
   opacity: 1;
 }
 
+/* Boutons d'action génériques (✕ suppression) sur les lignes document :
+   même révélation au survol / focus que le bouton de renommage. */
+.nb-tree-doc-row:hover .nb-tree-act,
+.nb-tree-doc-row:focus-within .nb-tree-act {
+  opacity: 1;
+}
+
 .nb-tree-rename-btn:hover {
   background: var(--nb-bg);
   color: var(--nb-text);

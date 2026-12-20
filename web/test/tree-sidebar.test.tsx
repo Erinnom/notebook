@@ -23,6 +23,7 @@ vi.mock('../src/api', () => ({
     guestStartRender: vi.fn(),
     guestRenderStatus: vi.fn(),
     updateDocument: vi.fn(),
+    deleteDocument: vi.fn(),
     renameAsset: vi.fn(),
     deleteAsset: vi.fn(),
   },
@@ -120,6 +121,7 @@ beforeEach(() => {
   vi.mocked(api.guestStartRender).mockReset();
   vi.mocked(api.guestRenderStatus).mockReset();
   vi.mocked(api.updateDocument).mockReset();
+  vi.mocked(api.deleteDocument).mockReset();
   vi.mocked(api.renameAsset).mockReset();
   vi.mocked(api.deleteAsset).mockReset();
   localStorage.clear();
@@ -403,6 +405,61 @@ describe('TreeSidebar — utilisateur authentifié', () => {
     await waitFor(() => expect(api.updateDocument).toHaveBeenCalled());
     expect(onRenamed).not.toHaveBeenCalled();
     expect(screen.getByText('Doc courant')).toBeTruthy();
+  });
+
+  /* Suppression DEPUIS L'ARBORESCENCE (brief utilisateur 2026-12-20 :
+     « plutôt que depuis l'en-tête de l'éditeur ») — propriétaire seulement. */
+  it('canDeleteDocuments : suppression (✕ → confirmation → DELETE, ligne retirée, callback)', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(api.deleteDocument).mockResolvedValue(undefined);
+    const onDocumentDeleted = vi.fn();
+    renderSidebar({
+      showDocuments: true,
+      canInsert: true,
+      onInsert: vi.fn(),
+      canDeleteDocuments: true,
+      onDocumentDeleted,
+    });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-delete-${DOC_CURRENT.id}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`tree-delete-${DOC_CURRENT.id}`));
+    expect(confirm).toHaveBeenCalledWith('Mettre « Doc courant » à la corbeille ?');
+
+    await waitFor(() =>
+      expect(api.deleteDocument).toHaveBeenCalledWith(DOC_CURRENT.id),
+    );
+    await waitFor(() =>
+      expect(onDocumentDeleted).toHaveBeenCalledWith(DOC_CURRENT.id),
+    );
+    // La ligne disparaît de l'arborescence ; l'autre document reste.
+    await waitFor(() => expect(screen.queryByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeNull());
+    expect(screen.getByTestId(`tree-doc-${DOC_OTHER.id}`)).toBeTruthy();
+    confirm.mockRestore();
+  });
+
+  it('suppression : confirmation refusée → aucun DELETE, pas de callback', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onDocumentDeleted = vi.fn();
+    renderSidebar({
+      showDocuments: true,
+      canInsert: true,
+      onInsert: vi.fn(),
+      canDeleteDocuments: true,
+      onDocumentDeleted,
+    });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-delete-${DOC_CURRENT.id}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`tree-delete-${DOC_CURRENT.id}`));
+    await waitFor(() => expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy());
+    expect(api.deleteDocument).not.toHaveBeenCalled();
+    expect(onDocumentDeleted).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('canDeleteDocuments absent (invité, lecture) : aucun bouton de suppression', async () => {
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    await waitFor(() => expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy());
+    expect(screen.queryByTestId(`tree-delete-${DOC_CURRENT.id}`)).toBeNull();
   });
 });
 
