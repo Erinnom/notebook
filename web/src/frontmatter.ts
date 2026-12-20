@@ -75,6 +75,27 @@ export interface FrontmatterFields {
   theme: string;
   // Avancé
   changelogTitle: string;
+  /** Journal des modifications (clé `changelog` du template PDF). */
+  changelog: ChangelogEntry[];
+}
+
+/**
+ * Une entrée du journal des modifications — consommée par le template PDF
+ * (`worker/style/themes/<slug>/template.latex` : `$for(changelog)$
+ * \tplChangelogRow{$changelog.version$}{$changelog.date$}{$changelog.author$}
+ * {$changelog.changes$}`). Sérialisée en liste YAML de blocs :
+ *
+ *     changelog:
+ *       - version: '1.0'
+ *         date: '2026-12-20'
+ *         author: 'Alice'
+ *         changes: 'Première version'
+ */
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  author: string;
+  changes: string;
 }
 
 /** Valeurs par défaut (tout vide / désactivé). */
@@ -102,6 +123,7 @@ export function emptyFields(): FrontmatterFields {
     logoHeader: '',
     theme: '',
     changelogTitle: '',
+    changelog: [],
   };
 }
 
@@ -314,6 +336,62 @@ function entryInt(entry: FmEntry): string {
   return /^\d+$/.test(value) ? value : '';
 }
 
+/** Affecte une sous-clé d'entrée du journal (inconnue : ignorée). */
+function applyChangelogSub(entry: ChangelogEntry, key: string, value: string): void {
+  switch (key) {
+    case 'version':
+      entry.version = value;
+      break;
+    case 'date':
+      entry.date = value;
+      break;
+    case 'author':
+      entry.author = value;
+      break;
+    case 'changes':
+      entry.changes = value;
+      break;
+    default:
+      break;
+  }
+}
+
+/**
+ * Journal des modifications (clé `changelog`) : liste de blocs
+ * `- version: …` avec sous-clés indentées (`date`, `author`, `changes`).
+ * La forme FLUIDE `changelog: [{…}]` n'est pas gérée — rare, produite par
+ * des outils externes ; au round-trip la clé serait réécrite en forme bloc
+ * (vide si rien de structurable). Les sous-clés inconnues d'une entrée sont
+ * perdues (les clés RACINE inconnues, elles, sont conservées brutes).
+ */
+function entryChangelog(entry: FmEntry): ChangelogEntry[] {
+  const entries: ChangelogEntry[] = [];
+  let current: ChangelogEntry | null = null;
+  const commit = (): void => {
+    // Entrée entièrement vide : retirée (jamais sérialisée).
+    if (current && (current.version || current.date || current.author || current.changes)) {
+      entries.push(current);
+    }
+    current = null;
+  };
+  for (const line of entry.lines.slice(1)) {
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    const item = LIST_ITEM_RE.exec(line);
+    if (item) {
+      commit();
+      current = { version: '', date: '', author: '', changes: '' };
+      const kv = KEY_LINE_RE.exec(item[1] ?? '');
+      if (kv) applyChangelogSub(current, kv[1]!, unquote(kv[2] ?? ''));
+      continue;
+    }
+    // Sous-clé indentée rattachée à l'entrée en cours.
+    const kv = KEY_LINE_RE.exec(line.trim());
+    if (kv && current) applyChangelogSub(current, kv[1]!, unquote(kv[2] ?? ''));
+  }
+  commit();
+  return entries;
+}
+
 /** Clé YAML → champ du panneau (clés connues ; le reste est conservé brut). */
 const KNOWN_KEYS = new Set([
   'title',
@@ -338,6 +416,7 @@ const KNOWN_KEYS = new Set([
   'logo-header',
   'theme',
   'changelog-title',
+  'changelog',
 ]);
 
 /**
@@ -417,6 +496,9 @@ export function parseFields(markdown: string): FrontmatterFields {
       case 'changelog-title':
         fields.changelogTitle = entryScalar(entry);
         break;
+      case 'changelog':
+        fields.changelog = entryChangelog(entry);
+        break;
       default:
         break; // clé inconnue : conservée brute par serializeFrontmatter
     }
@@ -454,6 +536,22 @@ function normalizeAccent(value: string): string {
   return /^#?[0-9a-fA-F]{6}$/.test(value.trim()) ? `#${bare.toUpperCase()}` : value.trim();
 }
 
+/**
+ * Quote TOUJOURS un scalaire YAML (guillemets simples, doubles si nécessaire)
+ * — utilisé pour les sous-clés du journal : des valeurs comme `1.10` ou
+ * `2026-12-20` seraient sinon lues comme float/date par le lecteur YAML de
+ * pandoc et altérées au rendu.
+ */
+function quoteAlways(value: string): string {
+  if (!value.includes('\\') && !value.includes('\n')) {
+    return `'${value.replace(/'/g, "''")}'`;
+  }
+  return `"${value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')}"`;
+}
+
 /** Ordre canonique des champs connus (identité → structure → apparence → avancé). */
 const CANONICAL_ORDER: Array<{ key: string; field: keyof FrontmatterFields }> = [
   { key: 'title', field: 'title' },
@@ -478,10 +576,32 @@ const CANONICAL_ORDER: Array<{ key: string; field: keyof FrontmatterFields }> = 
   { key: 'logo-header', field: 'logoHeader' },
   { key: 'theme', field: 'theme' },
   { key: 'changelog-title', field: 'changelogTitle' },
+  { key: 'changelog', field: 'changelog' },
 ];
 
 /** Lignes YAML canoniques d'un champ connu (tableau vide si le champ est vidé). */
 function fieldLines(key: string, value: unknown): string[] {
+  // Journal des modifications : liste de blocs à sous-clés FORCÉMENT quotées
+  // (`1.10`, `2026-12-20` sinon lues comme float/date par pandoc). Entrées
+  // entièrement vides retirées ; sous-clés vides omises.
+  if (key === 'changelog' && Array.isArray(value)) {
+    const lines: string[] = [];
+    for (const entry of value as ChangelogEntry[]) {
+      const sub: string[] = [];
+      for (const [subKey, subValue] of [
+        ['version', entry.version],
+        ['date', entry.date],
+        ['author', entry.author],
+        ['changes', entry.changes],
+      ] as const) {
+        if (subValue.trim() !== '') sub.push(`${subKey}: ${quoteAlways(subValue.trim())}`);
+      }
+      if (sub.length === 0) continue;
+      lines.push(`  - ${sub[0]}`);
+      for (const rest of sub.slice(1)) lines.push(`    ${rest}`);
+    }
+    return lines.length === 0 ? [] : ['changelog:', ...lines];
+  }
   if (Array.isArray(value)) {
     const items = value.map((item) => String(item).trim()).filter((item) => item !== '');
     if (items.length === 0) return [];

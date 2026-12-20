@@ -2,6 +2,14 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **Panneau « En-tête YAML », groupe Avancé** : champs du journal des
+  modifications — ajout/suppression d'entrées (version, date, auteur,
+  modifications), sérialisées en liste YAML `changelog` consommée par le
+  template PDF ; sous-clés forcément quotées (`1.10`, dates non altérées par
+  pandoc).
+
 ## V1.0.0 — 2026-12-20
 
 Première version stable. Notebook : éditeur de documents Markdown

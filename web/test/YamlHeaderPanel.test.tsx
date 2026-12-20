@@ -107,3 +107,61 @@ describe('YamlHeaderPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
+describe('YamlHeaderPanel — journal des modifications', () => {
+  const YAML_LOG = `changelog:
+  - version: '1.0'
+    date: '2026-12-20'
+    author: Alice
+    changes: Première version`;
+
+  it('reflète une entrée existante dans les champs', () => {
+    render(<YamlHeaderPanel yaml={YAML_LOG} onClose={() => undefined} onSave={() => undefined} />);
+    expect((document.getElementById('yaml-changelog-version-0') as HTMLInputElement).value).toBe('1.0');
+    expect((document.getElementById('yaml-changelog-date-0') as HTMLInputElement).value).toBe('2026-12-20');
+    expect((document.getElementById('yaml-changelog-author-0') as HTMLInputElement).value).toBe('Alice');
+    expect((document.getElementById('yaml-changelog-changes-0') as HTMLTextAreaElement).value).toBe('Première version');
+  });
+
+  it('« + Ajouter une entrée » crée une entrée éditable transmise à « Appliquer »', () => {
+    const onSave = vi.fn();
+    render(<YamlHeaderPanel yaml={null} onClose={() => undefined} onSave={onSave} />);
+
+    fireEvent.click(screen.getByTestId('yaml-changelog-add'));
+    expect((document.getElementById('yaml-changelog-version-0') as HTMLInputElement).value).toBe('');
+
+    fireEvent.change(document.getElementById('yaml-changelog-version-0') as HTMLInputElement, {
+      target: { value: '1.0' },
+    });
+    fireEvent.change(document.getElementById('yaml-changelog-date-0') as HTMLInputElement, {
+      target: { value: '2026-12-20' },
+    });
+    fireEvent.change(document.getElementById('yaml-changelog-author-0') as HTMLInputElement, {
+      target: { value: 'Alice' },
+    });
+    fireEvent.change(document.getElementById('yaml-changelog-changes-0') as HTMLTextAreaElement, {
+      target: { value: 'Première version' },
+    });
+
+    fireEvent.click(screen.getByTestId('yaml-apply'));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].changelog).toEqual([
+      { version: '1.0', date: '2026-12-20', author: 'Alice', changes: 'Première version' },
+    ]);
+  });
+
+  it('« Supprimer » retire les entrées, les entrées vides ne sont pas transmises', () => {
+    const onSave = vi.fn();
+    const { container } = render(
+      <YamlHeaderPanel yaml={YAML_LOG} onClose={() => undefined} onSave={onSave} />,
+    );
+    fireEvent.click(screen.getByTestId('yaml-changelog-remove-0'));
+    expect(container.querySelector('.nb-changelog-entry')).toBeNull();
+    fireEvent.click(screen.getByTestId('yaml-apply'));
+    expect(onSave.mock.calls[0]![0].changelog).toEqual([]);
+
+    // Une entrée ajoutée mais laissée vide est retirée au save.
+    fireEvent.click(screen.getByTestId('yaml-changelog-add'));
+    fireEvent.click(screen.getByTestId('yaml-apply'));
+    expect(onSave.mock.calls[1]![0].changelog).toEqual([]);
+  });
+});

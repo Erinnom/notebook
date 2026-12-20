@@ -1238,6 +1238,36 @@ textarea,
   flex: 1;
 }
 
+/* Journal des modifications (panneau YAML, groupe Avancé) : entrées
+   empilées, chaque entrée dans un encadré sobre avec sa suppression. */
+.nb-changelog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.nb-changelog-empty {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.nb-changelog-entry {
+  border: 1px solid var(--nb-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.nb-changelog-entry-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
 /* Dialogue centré (insertion d'image). */
 .nb-dialog {
   position: fixed;

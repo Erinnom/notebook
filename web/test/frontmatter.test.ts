@@ -456,3 +456,65 @@ describe('frontmatter — quoteYaml', () => {
     expect(quoteYaml('dit "bonjour"')).toBe(`'dit "bonjour"'`);
   });
 });
+describe('frontmatter — journal des modifications (changelog)', () => {
+  it('parse une liste de blocs en entrées structurées', () => {
+    const fields = parseFields(`---
+title: Doc
+changelog:
+  - version: '1.0'
+    date: '2026-12-20'
+    author: Alice
+    changes: Première version
+  - version: '1.1'
+    date: '2026-12-21'
+    author: Bob
+    changes: Corrections
+---
+
+Corps.
+`);
+    expect(fields.changelog).toEqual([
+      { version: '1.0', date: '2026-12-20', author: 'Alice', changes: 'Première version' },
+      { version: '1.1', date: '2026-12-21', author: 'Bob', changes: 'Corrections' },
+    ]);
+  });
+
+  it('round-trip : parse → sérialisation en forme bloc canonique, reparse stable', () => {
+    const yaml = [
+      'changelog:',
+      "  - version: '1.0'",
+      "    date: '2026-12-20'",
+      '    author: Alice',
+      '    changes: Première version',
+    ].join('\n');
+    const fields = parseFieldsFromYaml(yaml);
+    const serialized = serializeYaml(fields, yaml);
+    expect(serialized).toContain('changelog:');
+    expect(serialized).toContain("- version: '1.0'");
+    expect(serialized).toContain("    date: '2026-12-20'");
+    expect(serialized).toContain("    author: 'Alice'");
+    // Les sous-clés sont FORCÉMENT quotées (1.10 / dates non altérées par pandoc).
+    const reparsed = parseFieldsFromYaml(serialized);
+    expect(reparsed.changelog).toEqual(fields.changelog);
+  });
+
+  it('champ vidé → clé changelog retirée', () => {
+    const yaml = "title: X\nchangelog:\n  - version: '1.0'";
+    const fields = parseFieldsFromYaml(yaml);
+    fields.changelog = [];
+    const serialized = serializeYaml(fields, yaml);
+    expect(serialized).toContain('title: X');
+    expect(serialized).not.toContain('changelog');
+  });
+
+  it('entrée partielle : seules les sous-clés remplies sont sérialisées', () => {
+    const fields = parseFieldsFromYaml(null);
+    fields.changelog = [{ version: '2.0', date: '', author: '', changes: 'Refonte' }];
+    const serialized = serializeYaml(fields, null);
+    expect(serialized).toContain('changelog:');
+    expect(serialized).toContain("- version: '2.0'");
+    expect(serialized).toContain("changes: 'Refonte'");
+    expect(serialized).not.toContain('date:');
+    expect(serialized).not.toContain('author:');
+  });
+});

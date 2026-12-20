@@ -19,6 +19,7 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import {
   parseFieldsFromYaml,
   THEME_SLUGS,
+  type ChangelogEntry,
   type FrontmatterFields,
 } from '../frontmatter';
 import { Button, Field } from './ui';
@@ -76,12 +77,51 @@ export function YamlHeaderPanel({ yaml, onClose, onSave }: YamlHeaderPanelProps)
     set('authors', event.target.value.split('\n'));
   };
 
+  /* ---------------------------------------------- journal des modifications */
+
+  const setChangelogEntry = (index: number, key: keyof ChangelogEntry, value: string): void => {
+    setDraft((previous) => ({
+      ...previous,
+      changelog: previous.changelog.map((entry, i) =>
+        i === index ? { ...entry, [key]: value } : entry,
+      ),
+    }));
+    setDirty(true);
+  };
+
+  const addChangelogEntry = (): void => {
+    setDraft((previous) => ({
+      ...previous,
+      changelog: [...previous.changelog, { version: '', date: '', author: '', changes: '' }],
+    }));
+    setDirty(true);
+  };
+
+  const removeChangelogEntry = (index: number): void => {
+    setDraft((previous) => ({
+      ...previous,
+      changelog: previous.changelog.filter((_, i) => i !== index),
+    }));
+    setDirty(true);
+  };
+
   const accentIsHex = /^#[0-9a-fA-F]{6}$/.test(draft.accent.trim());
 
   const handleSave = (): void => {
     onSave({
       ...draft,
       authors: draft.authors.map((author) => author.trim()).filter((author) => author !== ''),
+      // Entrées entièrement vides : retirées (jamais sérialisées).
+      changelog: draft.changelog
+        .map((entry) => ({
+          version: entry.version.trim(),
+          date: entry.date.trim(),
+          author: entry.author.trim(),
+          changes: entry.changes.trim(),
+        }))
+        .filter(
+          (entry) => entry.version !== '' || entry.date !== '' || entry.author !== '' || entry.changes !== '',
+        ),
     });
   };
 
@@ -267,6 +307,68 @@ export function YamlHeaderPanel({ yaml, onClose, onSave }: YamlHeaderPanelProps)
                 onChange={onText('changelogTitle')}
               />
             </Field>
+
+            <div className="nb-changelog-head">
+              <span>Historique des modifications</span>
+              <Button small onClick={addChangelogEntry} data-testid="yaml-changelog-add">
+                + Ajouter une entrée
+              </Button>
+            </div>
+            {draft.changelog.length === 0 ? (
+              <p className="nb-muted nb-changelog-empty">
+                Aucune entrée — la section « {draft.changelogTitle || 'journal'} » du PDF restera
+                vide.
+              </p>
+            ) : (
+              draft.changelog.map((entry, index) => (
+                <div className="nb-changelog-entry" key={index}>
+                  <div className="nb-changelog-entry-row">
+                    <Field label="Version" htmlFor={`yaml-changelog-version-${index}`}>
+                      <input
+                        id={`yaml-changelog-version-${index}`}
+                        type="text"
+                        value={entry.version}
+                        onChange={(event) => setChangelogEntry(index, 'version', event.target.value)}
+                      />
+                    </Field>
+                    <Field label="Date" htmlFor={`yaml-changelog-date-${index}`}>
+                      <input
+                        id={`yaml-changelog-date-${index}`}
+                        type="text"
+                        placeholder="2026-12-20"
+                        value={entry.date}
+                        onChange={(event) => setChangelogEntry(index, 'date', event.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Auteur" htmlFor={`yaml-changelog-author-${index}`}>
+                    <input
+                      id={`yaml-changelog-author-${index}`}
+                      type="text"
+                      value={entry.author}
+                      onChange={(event) => setChangelogEntry(index, 'author', event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Modifications" htmlFor={`yaml-changelog-changes-${index}`}>
+                    <textarea
+                      id={`yaml-changelog-changes-${index}`}
+                      rows={2}
+                      value={entry.changes}
+                      onChange={(event) => setChangelogEntry(index, 'changes', event.target.value)}
+                    />
+                  </Field>
+                  <Button
+                    variant="danger"
+                    small
+                    onClick={() => removeChangelogEntry(index)}
+                    data-testid={`yaml-changelog-remove-${index}`}
+                    aria-label={`Supprimer l'entrée ${index + 1}`}
+                  >
+                    Supprimer
+                  </Button>
+                </div>
+              ))
+            )}
           </fieldset>
         </div>
 
