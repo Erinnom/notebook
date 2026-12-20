@@ -375,3 +375,45 @@ podman exec <db> psql -U notebook -d notebook -c "SELECT rolsuper FROM pg_roles 
 - **Avant mise en production**, les points à traiter par les agents concernés : F2 (rôle DB en moindre privilège), F1 (sert `index.html` sur `/`), F12 (exposition db/redis et mots de passe), F6 (secret CSRF imposé en production), F13 (limites du conteneur serveur), F14 (exécuter la CI).
 - **Latents à corriger quand même** : F4 (`return el` dans le handler `Link` de `safety.lua` + test de fixture), F3 (mapper les erreurs PG), F5 (masquage des jetons dans les journaux), F8, F9, F10, F11.
 - Les 12 exigences sont pour 9 d'entre elles vérifiées dans leur intégralité, avec des preuves reproductibles ; les 3 constats restants sont documentés, localisés et outillés de correctifs.
+
+---
+
+## 4. Corrections post-audit (2026-12-20 — V1.0.0)
+
+Les quatre constats retenus comme dettes de la V1 sont corrigés et vérifiés
+sur la pile vivante (suite complète : worker 58 · server 64 · web 127 ·
+e2e 31 — verts) :
+
+- **F2 (rôle PostgreSQL SUPERUSER)** : `infra/db/000_least_privilege.sh`
+  (monté dans `/docker-entrypoint-initdb.d`) crée le rôle applicatif
+  `DB_USER` (défaut `notebook`) NOSUPERUSER NOCREATEDB NOCREATEROLE,
+  propriétaire de sa base ; `POSTGRES_USER` (défaut `postgres`) ne reste que
+  le bootstrap d'administration — PostgreSQL 16+ interdit de dégrader le
+  bootstrap superuser, d'où le rôle distinct. La `DATABASE_URL` du server
+  pointe sur le rôle applicatif.
+  *Vérifié* : `rolsuper = f` pour `notebook` sur les deux bases (pile
+  compose + base de tests) ; migrations rejouées et 64 tests server verts
+  avec le rôle dégradé.
+- **F4 (href `javascript:` survivants)** : le handler `Link` de
+  `worker/filters/safety.lua` renvoie désormais l'élément (`return el`),
+  comme le handler `Math` — la modification en place (`target = "#"`) est
+  enfin conservée. Fixture `[cliquez ici](javascript:…)` + test dédié
+  (`<a href="#"`).
+  *Vérifié* : 58 tests worker verts ; le rendu de `reference.md` ne
+  contient plus `javascript:`.
+- **F10 (WebSocket sans `maxPayload`)** : `serverOptions.maxPayload = 2 Mio`
+  passé à crossws (étalé dans `new WebSocketServer`), bornant le tampon ws
+  avant assemblage de la frame (la vérification Hocuspocus 1 Mio → 4411
+  n'arrivait qu'après).
+  *Vérifié* : trame de 3 Mio envoyée sur `/collab` → fermeture `1009`
+  (Message Too Big) au niveau ws.
+- **F13 (conteneur `server` sans limites)** : service aligné sur le worker —
+  `deploy.resources.limits` (cpus `1`, memory `1g`, pids `512`),
+  `cap_drop: ALL`, `no-new-privileges`, `read_only: true` + tmpfs `/tmp`
+  (volumes `uploads` rw / `results` ro inchangés ; process non-root, port
+  3000).
+  *Vérifié* : `podman inspect` → Memory=1073741824, NanoCpus=1e9,
+  Pids=512, ReadonlyRootfs=true, no-new-privileges.
+
+Les autres observations (F1, F3, F5–F9, F11, F12, F14) restent documentées,
+sans changement de statut pour la V1.

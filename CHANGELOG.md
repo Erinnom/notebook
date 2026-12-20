@@ -29,13 +29,18 @@ collaboratif, auto-hébergeable.
 
 ### Sécurité (audit Phase 4, `security/REPORT-phase4.md`)
 
-12 exigences vérifiées ; dettes connues et assumées pour la V1 :
+12 exigences vérifiées ; les quatre dettes de la V1 sont soldées
+(détails et preuves : `security/REPORT-phase4.md` § 4) :
 
-- **F2** : rôle PostgreSQL `notebook` SUPERUSER (droits minimaux non appliqués) ;
-- **F4** : les `href` `javascript:` survivent au filtre `safety.lua`
-  (neutralisés en pratique par la CSP et l'iframe sandboxée) ;
-- **F10** : WebSocket sans `maxPayload` ;
-- **F13** : conteneur `server` sans limite de ressources (cgroup).
+- **F2** : rôle applicatif `notebook` NOSUPERUSER (bootstrap `postgres`
+  distinct, PG16+ l'impose) — le rôle reste propriétaire de sa base, donc
+  les migrations fonctionnent ;
+- **F4** : `safety.lua` handler `Link` renvoie l'élément — les href
+  `javascript:` des liens sont réécrits en `#` dans le HTML rendu ;
+- **F10** : `maxPayload` 2 Mio sur le WebSocket `/collab` — le tampon ws
+  est borné avant assemblage de la frame ;
+- **F13** : conteneur `server` borné (1 CPU, 1 Go, 512 pids),
+  `cap_drop ALL`, `no-new-privileges`, racine en lecture seule.
 
 ### Qualité
 
