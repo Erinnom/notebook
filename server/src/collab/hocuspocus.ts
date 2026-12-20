@@ -355,6 +355,11 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
 
   /* ------------------------------------------------------------- crossws */
   const wsServer = crossws({
+    // F10 (audit phase 4) : sans cette option, `ws` tamponne chaque frame
+    // jusqu'à ~100 Mio par défaut — la vérification Hocuspocus « message
+    // > 1 Mio → 4411 » (ci-dessous) n'arrive qu'après. `maxPayload` 2 Mio
+    // (1 Mio de contrat + marge) borne le tampon avant assemblage.
+    serverOptions: { maxPayload: 2 * 1024 * 1024 },
     hooks: {
       open: (peer: Peer) => {
         peerByRequest.set(peer.request, peer);
