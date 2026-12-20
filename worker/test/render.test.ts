@@ -305,6 +305,13 @@ e2e("rendu HTML de reference.md", () => {
     expect(html).not.toContain("javascript:");
   });
 
+  it("F4 : le lien markdown en javascript: survit avec href réécrit en #", () => {
+    // Avant le correctif (handler Link en `return nil`), la modification
+    // en place était jetée : le href `javascript:alert(1)` survivait.
+    expect(html).toContain('<a href="#"');
+    expect(html).toContain("cliquez ici");
+  });
+
   it("neutralise l'image externe (pas d'URL distante inlinée)", () => {
     expect(html).not.toContain("https://example.org/remote.png");
   });

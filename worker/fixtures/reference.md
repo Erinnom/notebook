@@ -102,6 +102,10 @@ markup : <div class="wrap">pas de div</div>.
 Échappement TeX dangerous : $\write18{echo pwned}$ et
 $\href{javascript:alert(1)}{cliquez ici}$.
 
+Lien markdown avec le schéma javascript (F4 — le href doit être réécrit en `#`) :
+
+[cliquez ici](javascript:alert(1))
+
 Image externe (doit devenir un placeholder ou être neutralisée) :
 
 ![externe](https://example.org/remote.png)

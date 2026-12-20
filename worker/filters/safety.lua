@@ -115,8 +115,12 @@ end
 
 function Link(el)
   -- Extension motivée (contrat muet sur les liens) : URLs javascript:.
+  -- F4 (audit phase 4) : sous pandoc 3.14, une modification en place n'est
+  -- conservée que si le filtre RETOURNE l'élément ; `return nil` la jetait
+  -- et le href `javascript:` survivait. Le `return el` ci-dessous aligne ce
+  -- handler sur le handler `Math` (même motif, vérifié fonctionnel).
   if (el.target or ""):match("^javascript:") then
     el.target = "#"
   end
-  return nil
+  return el
 end
