@@ -85,6 +85,34 @@ export async function listAssetsByDocument(pool: Pool, documentId: string): Prom
   return rows;
 }
 
+/** Renommage d'une image : seul le nom d'AFFICHAGE change — les références
+ *  markdown (`asset:<id>`) et le chemin de stockage sont attachés à l'id. */
+export async function renameAsset(
+  pool: Pool,
+  id: string,
+  documentId: string,
+  filename: string,
+): Promise<AssetRow | null> {
+  const { rows } = await pool.query<AssetRow>(
+    `UPDATE assets SET filename = $3
+      WHERE id = $1 AND document_id = $2
+      RETURNING id, document_id, filename, mime, byte_size, sha256, storage_path, created_at`,
+    [id, documentId, filename],
+  );
+  return rows[0] ?? null;
+}
+
+/** Suppression d'une image : retourne la ligne purgée (le fichier est
+ *  effacé best-effort par la route, comme la cascade projet). */
+export async function deleteAsset(pool: Pool, id: string, documentId: string): Promise<AssetRow | null> {
+  const { rows } = await pool.query<AssetRow>(
+    `DELETE FROM assets WHERE id = $1 AND document_id = $2
+     RETURNING id, document_id, filename, mime, byte_size, sha256, storage_path, created_at`,
+    [id, documentId],
+  );
+  return rows[0] ?? null;
+}
+
 /** Manifeste pour le payload RenderJob (`relPath` relatif à UPLOADS_DIR). */
 export async function listAssetManifest(pool: Pool, documentId: string): Promise<Array<{ id: string; relPath: string; mime: string; byteSize: number }>> {
   const { rows } = await pool.query<{ id: string; storage_path: string; mime: string; byte_size: string }>(

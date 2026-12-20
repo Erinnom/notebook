@@ -130,6 +130,11 @@ export async function buildApp(
   app.addHook("onRequest", async (request, reply) => {
     if (!request.url.startsWith("/api/")) return;
     if (request.url.startsWith("/api/s/")) return;
+    // Invité muni d'un jeton de partage : le jeton EST la preuve (double-submit
+    // inutile — aucune session). Concerne les mutations d'images hors /api/s/*
+    // (upload, renommage, suppression — voir routes/assets.ts).
+    const shareHeader = request.headers["x-share-token"];
+    if (typeof shareHeader === "string" && shareHeader.length > 0) return;
 
     const token = reply.generateCsrf();
     reply.header("x-csrf-token", token);

@@ -460,6 +460,66 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/documents/{id}/assets/{assetId}:
+    parameters:
+      - $ref: "#/components/parameters/DocId"
+      - name: assetId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [assets]
+      operationId: renameAsset
+      summary: Renommer une image (nom d'affichage uniquement)
+      description: |
+        Seul le nom d'**affichage** (`filename`) change : les références
+        markdown (`asset:<id>`) et le chemin de stockage suivent l'identifiant,
+        aucun recalage du document n'est nécessaire. Garde identique à
+        `uploadAsset` : propriétaire OU jeton de partage ACTIF en rôle `write`
+        (décision D17). Nom borné 200, nettoyé comme `sanitizeFilename`
+        (espaces seuls → 400). Invité : le porteur de `X-Share-Token` est
+        exempté du jeton CSRF (le jeton de partage est la preuve).
+      security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename]
+              properties:
+                filename: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: Image renommée
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssetSummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [assets]
+      operationId: deleteAsset
+      summary: Supprimer une image
+      description: |
+        Supprime la ligne et purge le fichier (best-effort). Les références
+        markdown existantes (`![…](asset:<id>)`) cessent de résoudre : l'aperçu
+        rendra une image cassée — la confirmation côté SPA l'annonce. Même
+        garde qu'à `renameAsset` (exemption CSRF pour le porteur de
+        `X-Share-Token`).
+      security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Image supprimée }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/assets/{assetId}:
     parameters:
       - name: assetId

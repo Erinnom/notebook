@@ -19,16 +19,26 @@
  *   (voir REPORT-phase2.md).
  */
 
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
 import type { AppDeps } from "../deps.js";
 import { requireDocument, routeParams } from "../lib/guard.js";
 import { badRequest, conflict, forbidden, notFound, payloadTooLarge, unauthorized, unsupportedType } from "../lib/errors.js";
 import { detectImageMime } from "../lib/magic.js";
 import { sha256, tokenHash, uuid } from "../lib/ids.js";
 import { sanitizeFilename } from "../lib/sanitize.js";
-import { countAssets, createAsset, findAssetById, listAssetsByDocument, type AssetRow } from "../db/queries/assets.js";
+import { parse } from "../lib/validate.js";
+import {
+  countAssets,
+  createAsset,
+  deleteAsset,
+  findAssetById,
+  listAssetsByDocument,
+  renameAsset,
+  type AssetRow,
+} from "../db/queries/assets.js";
 import { findActiveShareForTokenAndDocument, touchShareLastUsed } from "../db/queries/shares.js";
 import { getDocument } from "../db/queries/documents.js";
 import { authenticateFromCookie } from "../auth/sessions.js";
@@ -70,6 +80,36 @@ async function sendAsset(deps: AppDeps, asset: AssetRow, reply: import("fastify"
     .send(body);
 }
 
+/**
+ * Garde d'ÉCRITURE sur les images du document (téléversement, renommage,
+ * suppression) : propriétaire (403 sinon, comme les PATCH/DELETE documents)
+ * OU invité muni d'un jeton de partage ACTIF en rôle `write` portant sur le
+ * PROJET du document (décision D17). 401 sans session ni jeton.
+ */
+async function requireAssetWrite(deps: AppDeps, request: FastifyRequest, documentId: string): Promise<void> {
+  const { config, pool } = deps;
+  const session = await authenticateFromCookie(pool, config, request);
+  if (session) {
+    await requireDocument(deps, session.userId, documentId);
+    return;
+  }
+  const headerToken = request.headers["x-share-token"];
+  const token = typeof headerToken === "string" ? headerToken : undefined;
+  if (!token) throw unauthorized("Session ou jeton de partage requis");
+  if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
+  const share = await findActiveShareForTokenAndDocument(pool, tokenHash(token), documentId);
+  const active = share && share.role === "write";
+  if (!active) throw forbidden();
+}
+
+/** Corps de renommage d'image : nom d'affichage borné comme `sanitizeFilename`
+ *  (espaces seuls refusés — trim avant la borne). */
+const RenameAssetBody = z.object({
+  filename: z.string().transform((s) => s.trim()).refine((s) => s.length >= 1 && s.length <= 200, {
+    message: "Nom d'affichage requis (1..200, espaces seuls refusés)",
+  }),
+});
+
 export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
   const { config, pool } = deps;
 
@@ -109,23 +149,7 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   /* ------------------------------------------------ upload (multipart) */
   app.post("/api/documents/:id/assets", async (request, reply) => {
     const documentId = routeParams<{ id: string }>(request).id;
-    const session = await authenticateFromCookie(pool, config, request);
-    if (session) {
-      // Utilisateur : propriétaire du document (403 sinon, comme avant).
-      await requireDocument(deps, session.userId, documentId);
-    } else {
-      // Invité : jeton de partage en en-tête (X-Share-Token). Extension
-      // minimale du contrat openapi (aucune route guest d'upload n'y est
-      // définie) : seul un partage ACTIF, en rôle `write`, portant sur le
-      // PROJET du document (décision D17).
-      const headerToken = request.headers["x-share-token"];
-      const token = typeof headerToken === "string" ? headerToken : undefined;
-      if (!token) throw unauthorized("Session ou jeton de partage requis");
-      if (!SHARE_TOKEN_RE.test(token)) throw forbidden();
-      const share = await findActiveShareForTokenAndDocument(pool, tokenHash(token), documentId);
-      const active = share && share.role === "write";
-      if (!active) throw forbidden();
-    }
+    await requireAssetWrite(deps, request, documentId);
 
     const count = await countAssets(pool, documentId);
     if (count + MAX_FILES_PER_UPLOAD > MAX_ASSETS_PER_DOCUMENT) {
@@ -190,6 +214,39 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     })();
 
     return reply.status(201).send(assetJson(first));
+  });
+
+  /* ------------------------------------- renommage + suppression (arborescence) */
+  // `PATCH /api/documents/:id/assets/:assetId` (openapi : renameAsset) — seul
+  // le nom d'AFFICHAGE change : les références markdown (`asset:<id>`) et le
+  // chemin de stockage suivent l'id, aucun recalage du document n'est requis.
+  app.patch("/api/documents/:id/assets/:assetId", async (request) => {
+    const { id, assetId } = routeParams<{ id: string; assetId: string }>(request);
+    await requireAssetWrite(deps, request, id);
+    const body = parse(RenameAssetBody, request.body ?? {});
+    const updated = await renameAsset(pool, assetId, id, sanitizeFilename(body.filename));
+    if (!updated) throw notFound("Image introuvable");
+    return {
+      id: updated.id,
+      filename: updated.filename,
+      mime: updated.mime,
+      byteSize: updated.byte_size,
+      createdAt: updated.created_at.toISOString(),
+    };
+  });
+
+  // `DELETE /api/documents/:id/assets/:assetId` (openapi : deleteAsset) — 204 ;
+  // le fichier sous UPLOADS_DIR est purgé best-effort après la suppression de
+  // la ligne (même posture que la cascade projet). Les références markdown
+  // existantes cessent de résoudre : l'aperçu rendra une image cassée.
+  app.delete("/api/documents/:id/assets/:assetId", async (request, reply) => {
+    const { id, assetId } = routeParams<{ id: string; assetId: string }>(request);
+    await requireAssetWrite(deps, request, id);
+    const removed = await deleteAsset(pool, assetId, id);
+    if (!removed) throw notFound("Image introuvable");
+    const full = path.join(config.UPLOADS_DIR, removed.storage_path.replace(/^uploads\//, ""));
+    await rm(full, { force: true }).catch(() => undefined);
+    return reply.status(204).send();
   });
 
   /* ----------------------------------------------------- service image */
