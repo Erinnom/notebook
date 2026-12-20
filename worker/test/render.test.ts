@@ -166,9 +166,10 @@ describe("validateRenderResult (§3)", () => {
 describe("sanitizeError", () => {
   it("remplace les chemins absolus et borne à 500 octets", () => {
     const long = "x".repeat(900);
-    const msg = `/home/maxime/Projects/notebook/worker/.tmp/jobs/abc : ${long}`;
-    const out = sanitizeError(msg, ["/home/maxime/Projects/notebook/worker/.tmp/jobs/abc"]);
-    expect(out).not.toContain("/home/maxime");
+    // Chemin générique (pas le home réel de l'opérateur — le dépôt est public).
+    const msg = `/home/tester/projects/notebook/worker/.tmp/jobs/abc : ${long}`;
+    const out = sanitizeError(msg, ["/home/tester/projects/notebook/worker/.tmp/jobs/abc"]);
+    expect(out).not.toContain("/home/tester");
     expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(500);
   });
 });
