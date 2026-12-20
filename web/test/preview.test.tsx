@@ -17,7 +17,7 @@ import {
   useRender,
   type RenderApi,
 } from '../src/preview/useRender';
-import { QuickPreview, withCsp } from '../src/preview/QuickPreview';
+import { guardPreviewClick, QuickPreview, withCsp } from '../src/preview/QuickPreview';
 
 interface ApiStubs {
   api: RenderApi;
@@ -257,5 +257,59 @@ describe('QuickPreview (iframe sandboxée)', () => {
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-scripts');
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-forms');
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-top-navigation');
+  });
+
+  /* Bug utilisateur 2026-12-20 : un lien (ex. dans une note de bas de page)
+     naviguait l'iframe elle-même et remplaçait le srcDoc — « l'aperçu
+     plante ». Les clics sont interceptés côté parent (`guardPreviewClick`) :
+     lien externe → nouvel onglet ; ancre interne → comportement par défaut.
+     (L'intégration iframe réelle est couverte par l'e2e.) */
+  it('guardPreviewClick : lien externe → nouvel onglet, ancre interne → défaut', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    document.body.innerHTML =
+      '<p>Note<a href="#fn1">1</a>.</p>' +
+      '<section id="fn1"><a href="https://example.com/x">lien</a></section>';
+
+    // Câblage identique au composant : le guard est un listener du document.
+    document.body.addEventListener('click', guardPreviewClick);
+    const click = (el: Element): Event => {
+      const event = new Event('click', { bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+      return event;
+    };
+
+    // Lien externe (dans la note de bas de page) : preventDefault + window.open.
+    const external = document.querySelector('a[href="https://example.com/x"]') as Element;
+    const externalEvent = click(external);
+    expect(externalEvent.defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(
+      'https://example.com/x',
+      '_blank',
+      'noopener',
+    );
+
+    // Ancre interne (#fn1) : PAS de window.open ; preventDefault OBLIGATOIRE
+    // (dans un srcDoc, `#fn1` résout contre l'URL du parent et naviguerait
+    // l'iframe hors de l'aperçu) + défilement manuel vers la CIBLE de
+    // l'ancre (l'élément porteur de l'id, pas le lien cliqué).
+    const anchor = document.querySelector('a[href="#fn1"]') as Element;
+    const anchorTarget = document.getElementById('fn1') as HTMLElement;
+    let scrolled = false;
+    anchorTarget.scrollIntoView = () => {
+      scrolled = true;
+    };
+    const anchorEvent = click(anchor);
+    expect(anchorEvent.defaultPrevented).toBe(true);
+    expect(scrolled).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    // Clic hors lien : rien ne se passe.
+    click(document.querySelector('p') as Element);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    open.mockRestore();
+    document.body.removeEventListener('click', guardPreviewClick);
+    document.body.innerHTML = '';
   });
 });

@@ -10,6 +10,9 @@
  *   images/fonts en `data:` uniquement (le worker inline les images — D11).
  * - Le HTML vient du worker (pandoc) : contenu hostile attendu ; l'iframe est
  *   la seule frontière, jamais de dangerouslySetInnerHTML côté parent.
+ * - Les clics sur les liens sont interceptés côté parent (handleLoad) :
+ *   ancre interne → défilement ; lien externe → nouvel onglet. Sans cela,
+ *   un clic naviguerait l'iframe et remplacerait le srcDoc (aperçu « planté »).
  * - La FEUILLE imite la page PDF (blanche dans les deux thèmes — choix
  *   établi 2026-12-17) ; seul le « bureau » autour suit le thème de l'app.
  *   Une iframe sandboxée ne voit ni le DOM parent ni son thème : la valeur
@@ -46,6 +49,45 @@ export function withCsp(html: string, theme: Theme = 'light'): string {
   return `<!doctype html><html><head><meta charset="utf-8">${meta}${desk}</head><body>${html}</body></html>`;
 }
 
+/**
+ * Interception des clics sur les liens de l'aperçu (bug utilisateur
+ * 2026-12-20 : « le lien de la note de bas de page fait planter l'aperçu »).
+ * Sans interception, un clic navigue l'IFRAME elle-même vers la cible : le
+ * srcDoc est remplacé et l'aperçu « plante ». Le listener vit côté parent
+ * (document de l'iframe same-origin ; sans allow-scripts le contenu ne peut
+ * rien exécuter lui-même) :
+ * - href fragmentaire (`#fn1`, ancre interne) → `preventDefault` +
+ *   défilement manuel vers l'ancre. NE PAS laisser le défaut : dans un
+ *   srcDoc, l'URL de base est héritée du parent — `#fn1` résout en
+ *   `http://hôte/doc/<uuid>#fn1`, une VRAIE navigation qui remplacerait
+ *   le srcDoc (l'aperçu « plante » aussi, pas seulement les liens externes) ;
+ * - tout autre lien → `preventDefault` + ouverture dans un nouvel onglet
+ *   (window.open côté parent, donc non bridé par la sandbox).
+ */
+export function guardPreviewClick(event: Event): void {
+  // `instanceof Element` échoue INTER-REALME : la cible du clic appartient
+  // au document de l'iframe, pas au realm parent. `nodeType === 1`
+  // (ELEMENT_NODE) traverse les realms sans ambiguïté.
+  const target = event.target as Node | null;
+  if (!target || target.nodeType !== 1) return;
+  const anchor = (target as Element).closest('a');
+  if (!anchor) return;
+  const href = anchor.getAttribute('href');
+  if (!href) return;
+  event.preventDefault();
+  if (href.startsWith('#')) {
+    // Ancre interne : défilement manuel (le défaut naviguerait hors srcDoc).
+    const id = href.slice(1);
+    if (!id) return;
+    const anchorTarget = anchor.ownerDocument?.getElementById(decodeURIComponent(id));
+    if (typeof anchorTarget?.scrollIntoView === 'function') {
+      anchorTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return;
+  }
+  window.open(anchor.href, '_blank', 'noopener');
+}
+
 export interface QuickPreviewProps {
   html: string | null;
   phase: RenderPhase;
@@ -63,9 +105,13 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
      l'origine partagée. */
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const scrollRef = useRef(0);
+
+  /* Clics sur les liens (bug utilisateur 2026-12-20 : « le lien de la note
+     de bas de page fait planter l'aperçu ») — voir `guardPreviewClick`. */
   const handleLoad = (): void => {
     const win = iframeRef.current?.contentWindow;
-    if (win === null || win === undefined) return;
+    const doc = iframeRef.current?.contentDocument;
+    if (win === null || win === undefined || doc === null || doc === undefined) return;
     win.addEventListener(
       'scroll',
       () => {
@@ -73,6 +119,7 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
       },
       { passive: true },
     );
+    doc.addEventListener('click', guardPreviewClick);
     win.scrollTo(0, scrollRef.current);
   };
 
