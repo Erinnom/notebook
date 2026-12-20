@@ -7,6 +7,16 @@ Un owner crée un document, partage un lien (lecture ou écriture), les invités
 éditent en temps réel sans compte ; les rendus HTML (aperçu rapide) et PDF
 (aperçu fidèle + export) sont produits par un worker isolé.
 
+## Licence
+
+**PolyForm Shield License 1.0.0** — texte intégral : [LICENSE](LICENSE).
+
+Usage libre pour un but personnel, la recherche, l'enseignement et
+l'usage interne d'une organisation. En revanche, fournir un produit ou un
+service en concurrence avec Notebook (éditeur Markdown collaboratif, y compris
+en SaaS) constitue un usage commercial : il requiert une licence distincte
+clause *Noncompete* de la PolyForm Shield.
+
 ## Architecture
 
 ```
