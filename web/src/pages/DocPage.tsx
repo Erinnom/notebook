@@ -358,6 +358,7 @@ export function DocPage() {
         <span className="nb-toolbar-sep" aria-hidden="true" />
         <Button
           small
+          className="nb-btn--ghost"
           aria-expanded={treeOpen}
           aria-controls="tree-sidebar"
           onClick={toggleTree}
@@ -368,20 +369,30 @@ export function DocPage() {
         {!readOnly ? (
           <>
             <span className="nb-toolbar-sep" aria-hidden="true" />
-            <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+            <Button small className="nb-btn--ghost" onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
               En-tête YAML
             </Button>
-            <Button small onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
+            <Button small className="nb-btn--ghost" onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
               Image
             </Button>
           </>
         ) : null}
         <span className="nb-toolbar-sep" aria-hidden="true" />
-        <Button small onClick={() => void handleNewDoc()} disabled={creatingDoc} data-testid="new-document">
+        <Button
+          small
+          className="nb-btn--ghost"
+          onClick={() => void handleNewDoc()}
+          disabled={creatingDoc}
+          data-testid="new-document"
+        >
           {creatingDoc ? 'Création…' : 'Nouveau document'}
         </Button>
         {doc.projectId ? (
-          <Link className="nb-btn nb-btn--small" to={`/share/${doc.projectId}`} data-testid="share-project">
+          <Link
+            className="nb-btn nb-btn--small nb-btn--ghost"
+            to={`/share/${doc.projectId}`}
+            data-testid="share-project"
+          >
             Partager
           </Link>
         ) : null}

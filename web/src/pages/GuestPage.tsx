@@ -298,6 +298,7 @@ export function GuestPage() {
         <ThemeToggle />
         <Button
           small
+          className="nb-btn--ghost"
           aria-expanded={treeOpen}
           aria-controls="tree-sidebar"
           onClick={toggleTree}
@@ -307,10 +308,10 @@ export function GuestPage() {
         </Button>
         {!readOnly ? (
           <>
-            <Button small onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
+            <Button small className="nb-btn--ghost" onClick={() => setYamlOpen(true)} data-testid="open-yaml-panel">
               En-tête YAML
             </Button>
-            <Button small onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
+            <Button small className="nb-btn--ghost" onClick={() => setImageOpen(true)} data-testid="open-image-dialog">
               Image
             </Button>
           </>

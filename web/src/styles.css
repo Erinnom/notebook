@@ -443,6 +443,41 @@ textarea,
   font-size: var(--text-xs);
 }
 
+/* ---- Barre d'outils de l'éditeur (brief utilisateur 2026-12-20 :
+   « taille et style homogènes »). Deux primitives :
+
+   1. `.nb-btn--ghost` — bouton SECONDAIRE : fond transparent, bordure
+      invisible, texte atténué. La barre d'en-tête allège ainsi le bloc
+      visuel ; seule l'action primaire (Exporter le PDF) garde l'accent.
+      Le survol restaure fond + texte ; un toggle déplié
+      (`aria-expanded='true'`) porte un fond discret permanent.
+
+   2. `.nb-toolbar-sep` — filet de 1px séparant les groupes logiques
+      (état | navigation | outils | projet | export). */
+.nb-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--nb-text-muted);
+}
+
+.nb-btn--ghost:hover:not(:disabled) {
+  background: var(--nb-bg);
+  border-color: var(--nb-border);
+  color: var(--nb-text);
+}
+
+.nb-btn--ghost[aria-expanded='true'] {
+  background: var(--nb-bg);
+  color: var(--nb-text);
+}
+
+.nb-toolbar-sep {
+  width: 1px;
+  align-self: stretch;
+  margin-inline: var(--space-1);
+  background: var(--nb-border);
+}
+
 /* ------------------------------------------------------------- avis / toasts */
 
 .nb-notice {
@@ -702,21 +737,40 @@ textarea,
   min-width: 0;
 }
 
+/* Boutons d'action compacts (✎ renommage, ✕ suppression) — brief
+   utilisateur 2026-12-20 : « réduit la taille prise par les logos ».
+   Boîte 20px sans padding, glyphe centré : le groupe d'actions ne
+   gruge plus la largeur de la ligne (le nom + mémo gagnent l'espace).
+   Même gabarit pour le bouton de renommage des documents. */
+.nb-tree-act,
 .nb-tree-rename-btn {
   flex: none;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  min-width: 0;
+  min-height: 0;
   background: none;
   border: 0;
-  border-radius: var(--radius-md);
-  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  padding: 0;
   font-size: var(--text-xs);
+  line-height: 1;
   color: var(--nb-text-muted);
   cursor: pointer;
-  opacity: 0;
+  opacity: 0; /* révélés au survol / focus de la ligne (ci-dessous). */
   transition:
     opacity var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.nb-tree-act:hover,
+.nb-tree-rename-btn:hover {
+  background: var(--nb-bg);
+  color: var(--nb-text);
 }
 
 .nb-tree-doc-row:hover .nb-tree-rename-btn,
@@ -729,11 +783,6 @@ textarea,
 .nb-tree-doc-row:hover .nb-tree-act,
 .nb-tree-doc-row:focus-within .nb-tree-act {
   opacity: 1;
-}
-
-.nb-tree-rename-btn:hover {
-  background: var(--nb-bg);
-  color: var(--nb-text);
 }
 
 /* Champ de renommage en ligne (même gabarit que les lignes). */
@@ -842,14 +891,14 @@ textarea,
   flex-shrink: 0;
 }
 
-.nb-tree-img-actions .nb-tree-copy,
-.nb-tree-act {
+/* « copier » reste masqué tant que la ligne n'est pas survolée (même
+   motif que les boutons d'action). */
+.nb-tree-img-actions .nb-tree-copy {
   opacity: 0;
   transition:
     opacity var(--motion-fast) var(--ease-out),
     border-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out),
-    background-color var(--motion-fast) var(--ease-out);
+    color var(--motion-fast) var(--ease-out);
 }
 
 .nb-tree-img-row:hover .nb-tree-img-actions > *,
@@ -858,24 +907,9 @@ textarea,
   opacity: 1;
 }
 
-/* Bouton d'icône (✎ renommage, ✕ suppression) : fantôme comme « copier ». */
-.nb-tree-act {
-  flex-shrink: 0;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-md);
-  padding: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--nb-text-muted);
-  cursor: pointer;
-}
-
-.nb-tree-act:hover {
-  background: var(--nb-bg);
-  color: var(--nb-text);
-}
+/* Les dimensions/transitions de .nb-tree-act sont définies une seule
+   fois avec .nb-tree-rename-btn (bloc compact, plus haut) — ici seulement
+   les variantes. */
 
 .nb-tree-act--danger:hover {
   color: var(--nb-danger);
