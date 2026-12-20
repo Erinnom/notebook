@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Notebook Markdown collaboratif — API
-  version: 0.1.0
+  version: 1.0.0
   description: |
     Contrat de l'API REST (Phase 0). Deux modes d'authentification :
     - **Utilisateur** : cookie de session `HttpOnly` (`nb_session`) + CSRF
