@@ -455,7 +455,9 @@ export function TreeSidebar({
                     >
                       <AssetThumb assetId={asset.id} shareToken={shareToken} name={asset.filename} />
                       <span className="nb-tree-img-text">
-                        <span className="nb-tree-img-name">{asset.filename}</span>
+                        <span className="nb-tree-img-name" title={asset.filename}>
+                          {asset.filename}
+                        </span>
                         <span className="nb-tree-img-meta">
                           {asset.mime.replace('image/', '').toUpperCase()} · {formatBytes(asset.byteSize)}
                         </span>
@@ -470,7 +472,7 @@ export function TreeSidebar({
                         data-testid={`tree-copy-${asset.id}`}
                         onClick={() => handleCopy(assetMarkdown(asset))}
                       >
-                        copier
+                        ⧉
                       </button>
                       {canInsert ? (
                         <>
