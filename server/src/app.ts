@@ -120,6 +120,22 @@ export async function buildApp(
       index: ["index.html"],
       maxAge: "30d",
     });
+
+    /* index.html DOIT se revalider à chaque chargement : c'est elle qui
+       pointe vers le bundle hashé. Avec le maxAge 30j ci-dessus, un
+       navigateur qui a déjà visité le site gardait l'ANCIEN index.html
+       (et donc l'ancien bundle) des semaines après un déploiement — les
+       correctifs n'arrivaient jamais sans Ctrl+Shift+R (constat 2026-12-20,
+       bug « note de bas de page »). `no-cache` = revalidation systématique
+       (ETag/Last-Modified → 304, très bon marché) ; les /assets/ hashés,
+       eux, restent en 30d sans risque. Le hook onSend s'applique APRÈS
+       les en-têtes posés par fastifyStatic (et couvre aussi tout .html). */
+    app.addHook("onSend", async (request, reply) => {
+      const url = request.url.split("?")[0] ?? request.url;
+      if (url === "/" || url === "" || url.endsWith(".html")) {
+        reply.header("cache-control", "no-cache");
+      }
+    });
   }
 
   /* -------------------------------------------------------------- CSRF */
