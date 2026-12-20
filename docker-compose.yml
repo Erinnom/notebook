@@ -72,7 +72,7 @@ services:
       PORT: "3000"
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      DATABASE_URL: postgres://${POSTGRES_USER:-notebook}:${POSTGRES_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-notebook}
+      DATABASE_URL: postgres://${DB_USER:-notebook}:${DB_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-notebook}
       REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       CSRF_SECRET: ${CSRF_SECRET:-change-me-csrf-secret-32-bytes-min}
       SESSION_TTL_SEC: ${SESSION_TTL_SEC:-2592000}
@@ -102,6 +102,23 @@ services:
     volumes:
       - uploads:/uploads
       - render-results:/results:ro
+    # F13 (audit phase 4) : le seul process exposé à Internet n'a plus de
+    # plafond — alignement sur le worker : cgroup borné, cap_drop ALL,
+    # no-new-privileges, racine en lecture seule (tmpfs /tmp + volumes
+    # uploads rw / results ro inchangés). Process non-root (uid 10001,
+    # port 3000 > 1024) : aucune capability nécessaire.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+          pids: 512
     depends_on:
       db:
         condition: service_healthy
@@ -165,9 +182,14 @@ services:
     image: docker.io/library/postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-notebook}
+      # F2 (audit phase 4) : POSTGRES_USER est le SUPERUSER bootstrap du
+      # cluster (administration uniquement) ; le rôle applicatif (DB_USER,
+      # créé NOSUPERUSER par infra/db/000_least_privilege.sh) est distinct.
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
       POSTGRES_DB: ${POSTGRES_DB:-notebook}
+      DB_USER: ${DB_USER:-notebook}
+      DB_PASSWORD: ${DB_PASSWORD:-change-me-db-password}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -175,8 +197,12 @@ services:
       # vont dans un sous-répertoire par version majeure, docker-library
       # postgres PR #1259). NE PAS remonter /var/lib/postgresql/data.
       - db-data:/var/lib/postgresql
+      # F2 (audit phase 4) : dégradation du rôle applicatif (ni SUPERUSER,
+      # ni CREATEDB, ni CREATEROLE) pendant l'init du volume — il reste
+      # owner de sa base, donc les migrations du server fonctionnent.
+      - ./infra/db:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-notebook} -d ${POSTGRES_DB:-notebook}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-notebook} -d ${POSTGRES_DB:-notebook}"]
       interval: 5s
       timeout: 3s
       retries: 12
