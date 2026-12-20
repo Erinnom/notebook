@@ -1145,7 +1145,9 @@ textarea,
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(27rem, 94vw);
+  /* Largeur confortable pour l'édition des champs (journal des
+     modifications : version/date côte à côte + bouton d'ajout). */
+  width: min(34rem, 96vw);
   display: flex;
   flex-direction: column;
   background: var(--nb-surface);
@@ -1245,6 +1247,9 @@ textarea,
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  /* Repli sur deux lignes si l'étroit du volet ne permet pas la rangée :
+     le bouton ne doit jamais déborder du corps du drawer. */
+  flex-wrap: wrap;
   margin-bottom: var(--space-2);
   font-size: var(--text-sm);
   font-weight: 600;
@@ -1263,8 +1268,11 @@ textarea,
 }
 
 .nb-changelog-entry-row {
+  /* minmax(0,…) : sans quoi les colonnes héritent de la largeur intrinsèque
+     des inputs (~20 caractères) et gonflent le min-content du fieldset
+     (débordement horizontal dans le drawer). */
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-2);
 }
 
