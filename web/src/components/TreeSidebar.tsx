@@ -130,6 +130,11 @@ export interface TreeSidebarProps {
   refreshToken?: number;
   /** Retour de copie (toast) — `true` si le presse-papiers a accepté. */
   onCopied?: (ok: boolean) => void;
+  /**
+   * Feedback des mutations d'images (renommage/suppression, brief utilisateur
+   * 2026-12-20) — la page branche son pile de toasts.
+   */
+  onNotify?: (message: string, kind: 'success' | 'error') => void;
 }
 
 export function TreeSidebar({
@@ -145,6 +150,7 @@ export function TreeSidebar({
   onRenamed,
   refreshToken = 0,
   onCopied,
+  onNotify,
 }: TreeSidebarProps) {
   const navigate = useNavigate();
   const [documents, setDocuments] = useState<DocumentMeta[] | null>(null);
@@ -153,6 +159,11 @@ export function TreeSidebar({
   /** Ligne en cours de renommage (id du document) — null si aucune. */
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  /** Image en cours de renommage (id) + valeur du champ en ligne. */
+  const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null);
+  const [assetRenameValue, setAssetRenameValue] = useState('');
+  /** Image en cours de suppression (attente réseau) — null si aucune. */
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
 
   // ---- liste des documents (première page, utilisateurs seulement) --------
   // Filtre par projet (D16) : seuls les documents du projet du document
@@ -246,6 +257,53 @@ export function TreeSidebar({
     [canInsert, handleCopy, onInsert],
   );
 
+  // ---- renommage en ligne d'une image (écriture : propriétaire ou invité
+  // write — brief utilisateur 2026-12-20). Seul le nom d'AFFICHAGE change :
+  // les références markdown (`asset:<id>`) suivent l'identifiant, aucun
+  // recalage du document n'est nécessaire.
+  const startAssetRename = useCallback((asset: DocumentAsset): void => {
+    setRenamingAssetId(asset.id);
+    setAssetRenameValue(asset.filename);
+  }, []);
+
+  const commitAssetRename = useCallback(async (): Promise<void> => {
+    const target = assets?.find((asset) => asset.id === renamingAssetId);
+    const next = assetRenameValue.trim();
+    setRenamingAssetId(null);
+    if (!target || !next || next === target.filename) return;
+    try {
+      const updated = await api.renameAsset(documentId, target.id, next, { shareToken });
+      setAssets((previous) =>
+        previous ? previous.map((asset) => (asset.id === updated.id ? updated : asset)) : previous,
+      );
+      onNotify?.('Image renommée.', 'success');
+    } catch {
+      onNotify?.('Renommage impossible.', 'error');
+    }
+  }, [assets, renamingAssetId, assetRenameValue, documentId, shareToken, onNotify]);
+
+  // ---- suppression d'une image (confirmation : les références markdown
+  // existantes cesseront de s'afficher — l'aperçu rendra une image cassée).
+  const handleAssetDelete = useCallback(
+    (asset: DocumentAsset): void => {
+      if (!window.confirm(`Supprimer « ${asset.filename} » ?\n\nLes éventuelles références dans le document cesseront de s'afficher.`)) {
+        return;
+      }
+      setDeletingAssetId(asset.id);
+      void api
+        .deleteAsset(documentId, asset.id, { shareToken })
+        .then(() => {
+          setAssets((previous) => (previous ? previous.filter((item) => item.id !== asset.id) : previous));
+          onNotify?.('Image supprimée.', 'success');
+        })
+        .catch(() => {
+          onNotify?.('Suppression impossible.', 'error');
+        })
+        .finally(() => setDeletingAssetId(null));
+    },
+    [documentId, shareToken, onNotify],
+  );
+
   return (
     <nav className="nb-tree" id="tree-sidebar" aria-label="Arborescence du projet" data-testid="tree-sidebar">
       <div className="nb-tree-root">
@@ -320,34 +378,79 @@ export function TreeSidebar({
                 Aucune image
               </li>
             ) : (
-              assets.map((asset) => (
-                <li key={asset.id} className="nb-tree-img-row" data-testid={`tree-asset-${asset.id}`}>
-                  <button
-                    type="button"
-                    className="nb-tree-img"
-                    title={canInsert ? 'Insérer au curseur' : 'Copier le markdown'}
-                    onClick={() => handleImageClick(asset)}
-                  >
-                    <AssetThumb assetId={asset.id} shareToken={shareToken} name={asset.filename} />
-                    <span className="nb-tree-img-text">
-                      <span className="nb-tree-img-name">{asset.filename}</span>
-                      <span className="nb-tree-img-meta">
-                        {asset.mime.replace('image/', '').toUpperCase()} · {formatBytes(asset.byteSize)}
+              assets.map((asset) =>
+                renamingAssetId === asset.id ? (
+                  <li key={asset.id} className="nb-tree-img-row" data-testid={`tree-asset-${asset.id}`}>
+                    <input
+                      className="nb-tree-rename"
+                      aria-label={`Renommer « ${asset.filename} »`}
+                      data-testid="tree-asset-rename-input"
+                      value={assetRenameValue}
+                      autoFocus
+                      onChange={(event) => setAssetRenameValue(event.target.value)}
+                      onBlur={() => void commitAssetRename()}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                        if (event.key === 'Escape') setRenamingAssetId(null);
+                      }}
+                    />
+                  </li>
+                ) : (
+                  <li key={asset.id} className="nb-tree-img-row" data-testid={`tree-asset-${asset.id}`}>
+                    <button
+                      type="button"
+                      className="nb-tree-img"
+                      title={canInsert ? 'Insérer au curseur' : 'Copier le markdown'}
+                      onClick={() => handleImageClick(asset)}
+                    >
+                      <AssetThumb assetId={asset.id} shareToken={shareToken} name={asset.filename} />
+                      <span className="nb-tree-img-text">
+                        <span className="nb-tree-img-name">{asset.filename}</span>
+                        <span className="nb-tree-img-meta">
+                          {asset.mime.replace('image/', '').toUpperCase()} · {formatBytes(asset.byteSize)}
+                        </span>
                       </span>
+                    </button>
+                    <span className="nb-tree-img-actions">
+                      <button
+                        type="button"
+                        className="nb-tree-copy"
+                        title="Copier le markdown"
+                        aria-label={`Copier le markdown de ${asset.filename}`}
+                        data-testid={`tree-copy-${asset.id}`}
+                        onClick={() => handleCopy(assetMarkdown(asset))}
+                      >
+                        copier
+                      </button>
+                      {canInsert ? (
+                        <>
+                          <button
+                            type="button"
+                            className="nb-tree-act"
+                            title="Renommer"
+                            aria-label={`Renommer ${asset.filename}`}
+                            data-testid={`tree-rename-asset-${asset.id}`}
+                            onClick={() => startAssetRename(asset)}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="nb-tree-act nb-tree-act--danger"
+                            title="Supprimer"
+                            aria-label={`Supprimer ${asset.filename}`}
+                            data-testid={`tree-delete-asset-${asset.id}`}
+                            disabled={deletingAssetId === asset.id}
+                            onClick={() => handleAssetDelete(asset)}
+                          >
+                            {deletingAssetId === asset.id ? '…' : '✕'}
+                          </button>
+                        </>
+                      ) : null}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="nb-tree-copy"
-                    title="Copier le markdown"
-                    aria-label={`Copier le markdown de ${asset.filename}`}
-                    data-testid={`tree-copy-${asset.id}`}
-                    onClick={() => handleCopy(assetMarkdown(asset))}
-                  >
-                    copier
-                  </button>
-                </li>
-              ))
+                  </li>
+                ),
+              )
             )}
           </ul>
           {error ? (

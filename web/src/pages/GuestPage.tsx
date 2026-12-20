@@ -336,6 +336,7 @@ export function GuestPage() {
                 canInsert={!readOnly}
                 onInsert={insertImage}
                 refreshToken={assetsRefresh}
+                onNotify={(message, kind) => push(message, kind)}
                 onCopied={(ok) =>
                   push(
                     ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.',

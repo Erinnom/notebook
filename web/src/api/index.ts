@@ -162,6 +162,45 @@ export const api = {
     });
   },
 
+  /**
+   * Renommage d'une image (openapi `renameAsset`) — seul le nom d'AFFICHAGE
+   * change : les références markdown (`asset:<id>`) suivent l'identifiant.
+   * Invité : `shareToken` (partage ACTIF en rôle write requis côté server).
+   */
+  renameAsset(
+    documentId: string,
+    assetId: string,
+    filename: string,
+    opts: { signal?: AbortSignal; shareToken?: string } = {},
+  ): Promise<DocumentAsset> {
+    return apiRequest<DocumentAsset>(
+      `/api/documents/${enc(documentId)}/assets/${enc(assetId)}`,
+      {
+        method: 'PATCH',
+        body: { filename },
+        headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
+        signal: opts.signal,
+      },
+    );
+  },
+
+  /**
+   * Suppression d'une image (openapi `deleteAsset`, 204) — les références
+   * markdown existantes cessent de résoudre (l'aperçu rendra une image
+   * cassée). Invité : `shareToken` (rôle write requis).
+   */
+  deleteAsset(
+    documentId: string,
+    assetId: string,
+    opts: { signal?: AbortSignal; shareToken?: string } = {},
+  ): Promise<void> {
+    return apiRequest<void>(`/api/documents/${enc(documentId)}/assets/${enc(assetId)}`, {
+      method: 'DELETE',
+      headers: opts.shareToken ? { 'x-share-token': opts.shareToken } : undefined,
+      signal: opts.signal,
+    });
+  },
+
   /** URL directe d'une image (cookie de session ou X-Share-Token pour invités). */
   assetUrl(assetId: string): string {
     return `${apiBaseUrl}/api/assets/${enc(assetId)}`;

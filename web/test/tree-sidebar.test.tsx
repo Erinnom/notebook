@@ -23,6 +23,8 @@ vi.mock('../src/api', () => ({
     guestStartRender: vi.fn(),
     guestRenderStatus: vi.fn(),
     updateDocument: vi.fn(),
+    renameAsset: vi.fn(),
+    deleteAsset: vi.fn(),
   },
 }));
 
@@ -118,6 +120,8 @@ beforeEach(() => {
   vi.mocked(api.guestStartRender).mockReset();
   vi.mocked(api.guestRenderStatus).mockReset();
   vi.mocked(api.updateDocument).mockReset();
+  vi.mocked(api.renameAsset).mockReset();
+  vi.mocked(api.deleteAsset).mockReset();
   localStorage.clear();
 
   vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC_CURRENT, DOC_OTHER] });
@@ -259,6 +263,69 @@ describe('TreeSidebar — utilisateur authentifié', () => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(ASSET_MARKDOWN),
     );
     expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('écriture : renommage en ligne d\'image (PATCH, nom d\'affichage seul)', async () => {
+    const updated = { ...ASSET, filename: 'renommee.png' };
+    vi.mocked(api.renameAsset).mockResolvedValue(updated);
+    const onNotify = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn(), onNotify });
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`tree-rename-asset-${ASSET.id}`)).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId(`tree-rename-asset-${ASSET.id}`));
+    const input = screen.getByTestId('tree-asset-rename-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'renommee.png' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(api.renameAsset).toHaveBeenCalledWith(DOC_CURRENT.id, ASSET.id, 'renommee.png', {}),
+    );
+    await waitFor(() => expect(screen.getByText('renommee.png')).toBeTruthy());
+    expect(onNotify).toHaveBeenCalledWith('Image renommée.', 'success');
+  });
+
+  it('écriture : suppression d\'image (confirmation puis DELETE, ligne retirée)', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(api.deleteAsset).mockResolvedValue(undefined);
+    const onNotify = vi.fn();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn(), onNotify });
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`tree-delete-asset-${ASSET.id}`)).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId(`tree-delete-asset-${ASSET.id}`));
+
+    await waitFor(() =>
+      expect(api.deleteAsset).toHaveBeenCalledWith(DOC_CURRENT.id, ASSET.id, {}),
+    );
+    await waitFor(() => expect(screen.getByTestId('tree-assets-empty')).toBeTruthy());
+    expect(onNotify).toHaveBeenCalledWith('Image supprimée.', 'success');
+    confirm.mockRestore();
+  });
+
+  it('suppression d\'image : confirmation refusée → aucun DELETE', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`tree-delete-asset-${ASSET.id}`)).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId(`tree-delete-asset-${ASSET.id}`));
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+    expect(api.deleteAsset).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('lecture seule : aucune action renommage/suppression sur les images', async () => {
+    renderSidebar({ showDocuments: true, canInsert: false, onInsert: vi.fn() });
+
+    await waitFor(() => expect(screen.getByTestId(`tree-asset-${ASSET.id}`)).toBeTruthy());
+    expect(screen.queryByTestId(`tree-rename-asset-${ASSET.id}`)).toBeNull();
+    expect(screen.queryByTestId(`tree-delete-asset-${ASSET.id}`)).toBeNull();
+    // Le bouton « copier » reste disponible en lecture seule.
+    expect(screen.getByTestId(`tree-copy-${ASSET.id}`)).toBeTruthy();
   });
 
   it('section Images vide → message explicite', async () => {

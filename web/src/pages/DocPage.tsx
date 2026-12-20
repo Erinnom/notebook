@@ -402,6 +402,7 @@ export function DocPage() {
             refreshToken={assetsRefresh}
             canRename={!readOnly}
             onRenamed={handleRenamed}
+            onNotify={(message, kind) => push(message, kind)}
             onCopied={(ok) =>
               push(
                 ok ? 'Markdown copié.' : 'Copie impossible — presse-papiers indisponible.',

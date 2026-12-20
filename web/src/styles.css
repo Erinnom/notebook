@@ -823,6 +823,70 @@ textarea,
   color: var(--nb-text);
 }
 
+/* Groupe d'actions d'une ligne image (copier, renommage, suppression —
+   brief utilisateur 2026-12-20). Même motif de révélation au survol /
+   focus que les lignes document : les boutons restent discrets tant que
+   la ligne n'est pas survolée. Sur tactile (`hover: none`) le survol
+   n'existe pas → boutons toujours visibles. */
+.nb-tree-img-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.nb-tree-img-actions .nb-tree-copy,
+.nb-tree-act {
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.nb-tree-img-row:hover .nb-tree-img-actions > *,
+.nb-tree-img-row:focus-within .nb-tree-img-actions > *,
+.nb-tree-act:focus-visible {
+  opacity: 1;
+}
+
+/* Bouton d'icône (✎ renommage, ✕ suppression) : fantôme comme « copier ». */
+.nb-tree-act {
+  flex-shrink: 0;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--nb-text-muted);
+  cursor: pointer;
+}
+
+.nb-tree-act:hover {
+  background: var(--nb-bg);
+  color: var(--nb-text);
+}
+
+.nb-tree-act--danger:hover {
+  color: var(--nb-danger);
+}
+
+.nb-tree-act:disabled {
+  cursor: default;
+  color: var(--nb-text-muted);
+}
+
+@media (hover: none) {
+  .nb-tree-img-actions .nb-tree-copy,
+  .nb-tree-act,
+  .nb-tree-doc-row .nb-tree-rename-btn {
+    opacity: 1;
+  }
+}
+
 .nb-pane {
   display: flex;
   flex-direction: column;
