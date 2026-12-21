@@ -23,6 +23,7 @@
  */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 
 const RUN_STAMP = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
 const EMAIL = `tree-${RUN_STAMP}@example.test`;
@@ -68,6 +69,8 @@ test.describe('arborescence latérale (documents + images)', () => {
 
     // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
     // projet vide → « Sans titre » créé dans le projet puis ouvert).
+    // D18 : compte neuf → session vierge, on crée le premier projet.
+    await ensureFirstProject(page);
     await page.locator('[data-testid="project-list"] a').first().click();
     await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     state.docId = new URL(page.url()).pathname.split('/').pop()!;

@@ -12,6 +12,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 
 const RUN_STAMP = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
 const EMAIL = `fn-${RUN_STAMP}@example.test`;
@@ -29,6 +30,8 @@ test('note de bas de page avec lien : aperçu intact, lien en nouvel onglet', as
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
   // Projet → éditeur (D17 : redirection directe vers le document).
+  // D18 : compte neuf → session vierge, on crée le premier projet.
+  await ensureFirstProject(page);
   await page.locator('[data-testid="project-list"] a').first().click();
   await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
 

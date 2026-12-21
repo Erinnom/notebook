@@ -11,6 +11,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 
 const PASSWORD = 'theme-e2e-123';
 
@@ -55,6 +56,8 @@ test.describe('thème clair / sombre', () => {
   test('page document : la bascule est disponible et l\'éditeur suit le thème', async ({ page }) => {
     await register(page, 'doc');
 
+    // D18 : compte neuf → session vierge, on crée le premier projet.
+    await ensureFirstProject(page);
     // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
     // projet vide → « Sans titre » créé dans le projet puis ouvert).
     await page.locator('[data-testid="project-list"] a').first().click();

@@ -22,6 +22,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -107,6 +108,8 @@ test.describe('parcours utilisateur complet', () => {
     // « Mes Projets » → clic sur le projet → REDIRECTION directe vers
     // l'éditeur : projet vide → « Sans titre » créé DANS le projet (D17).
     await page.goto('/dashboard');
+    // D18 : compte neuf → session vierge, on crée le premier projet.
+    await ensureFirstProject(page);
     await page.locator('[data-testid="project-list"] a').first().click();
     await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     state.docId = new URL(page.url()).pathname.split('/').pop()!;

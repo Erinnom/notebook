@@ -7,6 +7,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 
 const MARKDOWN = [
   '# Document de style',
@@ -66,6 +67,8 @@ test('capture du rendu Notion (éditeur + aperçu rapide)', async ({ browser }) 
 
   // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
   // projet vide → « Sans titre » créé dans le projet puis ouvert).
+  // D18 : compte neuf → session vierge, on crée le premier projet.
+  await ensureFirstProject(page);
   await page.locator('[data-testid="project-list"] a').first().click();
   await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });

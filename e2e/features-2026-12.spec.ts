@@ -34,6 +34,7 @@
  */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo } from 'node:net';
@@ -266,6 +267,8 @@ test.describe('fonctionnalités 2026-12 (frontmatter, thèmes PDF, images)', () 
     await page.getByRole('button', { name: 'Créer le compte' }).click();
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
+    // D18 : compte neuf → session vierge, on crée le premier projet.
+    await ensureFirstProject(page);
     // « Mes Projets » → clic projet → REDIRECTION directe vers l'éditeur (D17 :
     // projet vide → « Sans titre » créé dans le projet puis ouvert).
     await page.locator('[data-testid="project-list"] a').first().click();
@@ -322,8 +325,12 @@ test.describe('fonctionnalités 2026-12 (frontmatter, thèmes PDF, images)', () 
 
   test('c) le PDF reflète le titre (thème default)', async () => {
     const page = state.page!;
-    // Le PDF est compilé automatiquement après le changement de markdown (étape
-    // b) ; on attend un PDF dont les titres contiennent le titre du frontmatter.
+    // Rendu PDF MANUEL (exigence utilisateur 2026-12-21) : le bouton
+    // « Relancer le rendu PDF » est le seul déclencheur. Il envoie le
+    // markdown COMPOSÉ (frontmatter + corps) : le titre posé à l'étape b)
+    // arrive donc dans les métadonnées du PDF.
+    await page.getByRole('button', { name: 'Aperçu fidèle' }).click();
+    await page.getByTestId('pdf-reload').click();
     const pdf = await pollExportPdf(page, state.docId!, (buffer) => {
       if (buffer.subarray(0, 5).toString() !== '%PDF-') return { ok: false, reason: 'pas un PDF' };
       const titles = pdfTitles(buffer);
@@ -353,8 +360,10 @@ test.describe('fonctionnalités 2026-12 (frontmatter, thèmes PDF, images)', () 
     await expect(page.locator('.nb-editor-host .cm-content')).not.toContainText('theme:');
     await page.getByRole('button', { name: 'Fermer le panneau' }).click();
 
-    // Nouveau PDF compilé automatiquement : attendu monochrome (r=g=b partout),
-    // différent octet à octet du PDF default, et titré.
+    // Rendu PDF MANUEL : relance explicite après le changement de thème —
+    // attendu monochrome (r=g=b partout), différent octet à octet du PDF
+    // default, et titré.
+    await page.getByTestId('pdf-reload').click();
     const previousSha = sha256(state.pdfDefault!);
     const pdf = await pollExportPdf(page, state.docId!, (buffer) => {
       if (buffer.subarray(0, 5).toString() !== '%PDF-') return { ok: false, reason: 'pas un PDF' };
@@ -409,6 +418,10 @@ test.describe('fonctionnalités 2026-12 (frontmatter, thèmes PDF, images)', () 
 
   test('e) upload d\'image → insertion asset: → aperçu inline', async () => {
     const page = state.page!;
+
+    // Les étapes c/d) sont restées sur l'onglet « Aperçu fidèle » ; l'iframe
+    // rapide n'existe que sur son onglet — on y revient avant de l'sonder.
+    await page.getByRole('button', { name: 'Aperçu rapide' }).click();
 
     await page.getByTestId('open-image-dialog').click();
     await expect(page.getByTestId('image-dialog')).toBeVisible();

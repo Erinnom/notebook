@@ -8,6 +8,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { ensureFirstProject } from './helpers';
 
 /** scrollY du document dans l'iframe (same-origin : allow-same-origin). */
 function scrollY(page: import('@playwright/test').Page): Promise<number> {
@@ -31,6 +32,8 @@ test('aperçu rapide : la position de lecture survit aux re-rendus', async ({ br
   await page.getByRole('button', { name: 'Créer le compte' }).click();
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
+  // D18 : compte neuf → session vierge, on crée le premier projet.
+  await ensureFirstProject(page);
   await page.locator('[data-testid="project-list"] a').first().click();
   await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
   await expect(page.getByTestId('connection-status')).toHaveText('Connecté', { timeout: 30_000 });
