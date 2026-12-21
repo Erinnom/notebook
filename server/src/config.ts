@@ -48,8 +48,10 @@ const EnvSchema = z.object({
    *  (`available: false`), jamais d'erreur pour l'utilisateur. */
   LANGUAGETOOL_URL: z.string().min(1).default("http://languagetool:8010"),
   /** Délai maximum d'une vérification d'orthographe (ms). Au-delà : la
-   *  vérification est déclarée indisponible (l'édition continue). */
-  SPELLCHECK_TIMEOUT_MS: z.coerce.number().int().positive().default(5_000),
+   *  vérification est déclarée indisponible (l'édition continue). 15 s : le
+   *  PREMIER check après démarrage de LT charge les modèles (7 s+ mesurés) et
+   *  les gros textes sont plus lents. */
+  SPELLCHECK_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   UPLOADS_DIR: z.string().min(1).default("/uploads"),
   RESULTS_DIR: z.string().min(1).default("/results"),
   /** Racine de la SPA buildée servie en statique (image Docker : /app/public). */

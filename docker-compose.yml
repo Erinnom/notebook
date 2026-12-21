@@ -90,7 +90,7 @@ services:
       # Proxy d'orthographe LanguageTool (décision D19) : le server est le
       # seul à joindre le serveur LT (réseau interne `spellcheck`, air-gap).
       LANGUAGETOOL_URL: ${LANGUAGETOOL_URL:-http://languagetool:8010}
-      SPELLCHECK_TIMEOUT_MS: ${SPELLCHECK_TIMEOUT_MS:-5000}
+      SPELLCHECK_TIMEOUT_MS: ${SPELLCHECK_TIMEOUT_MS:-15000}
       RATE_LIMIT_WINDOW_SEC: ${RATE_LIMIT_WINDOW_SEC:-60}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-600}
       UPLOADS_DIR: /uploads
@@ -153,7 +153,7 @@ services:
     restart: unless-stopped
     environment:
       Java_Xms: 256m
-      Java_Xmx: 768m
+      Java_Xmx: 1g
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -169,7 +169,10 @@ services:
       resources:
         limits:
           cpus: "1"
-          memory: 1g
+          # 2 GiB : les gros textes chargent les modèles de langue dans le
+          # heap (un check à 150 ko+ a tué un conteneur borné à 1 GiB — OOM
+          # mesuré 2026-12-21). Abaisser selon la machine (air-gap).
+          memory: 2g
           pids: 256
     networks:
       - spellcheck

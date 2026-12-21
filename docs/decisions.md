@@ -367,17 +367,24 @@ fonctionner en air gap, sans connexion internet ».
   `POST /api/s/:token/spellcheck` (invité, jeton = preuve) relaient vers
   `LANGUAGETOOL_URL` (défaut `http://languagetool:8010`) ; texte borné
   (200 ko), langue validée (défaut `fr`, suivi du champ YAML `lang` du
-  document), suggestions plafonnées à 5, matches à 200.
-- **Dégradation gracieuse** : toute panne LT (DNS, timeout 5 s, HTTP non-2xx,
+  document), suggestions plafonnées à 5, matches à 200. Encodage
+  `application/x-www-form-urlencoded` : le HTTPServer embarqué de LT 6.8
+  (`org.languagetool.server.HTTPServer`, pas Tomcat) ne parse PAS le
+  multipart — « Missing 'text' or 'data' parameter » vérifié avec curl `-F`
+  ET undici (2026-12-21).
+- **Dégradation gracieuse** : toute panne LT (DNS, timeout 15 s, HTTP non-2xx,
   JSON invalide) → `200 { available: false, matches: [] }` — l'édition
   continue, jamais de 5xx. `GET /api/health` expose `spellcheck: ok|down`
-  (informatif : ne dégrade jamais le 200).
+  (informatif : ne dégrade jamais le 200). 15 s : le PREMIER check après
+  démarrage de LT charge les modèles de langue (7 s+ mesurés à froid).
 - **Front** : extension `@codemirror/lint` (déjà dépendance) — debounce
   750 ms, squiggles rouge (orthographe pure) / orange (grammaire, style),
   tooltips avec actions de remplacement rapide (clic → correction). Jamais en
   lecture seule.
-- **Ressources** : JVM bornée (`Java_Xms=256m`, `Java_Xmx=768m`), limites
-  compose `1 CPU / 1 GiB / 256 pids` — ajustables selon la charge.
+- **Ressources** : JVM bornée (`Java_Xms=256m`, `Java_Xmx=1g`), limites
+  compose `1 CPU / 2 GiB / 256 pids` — ajustables selon la charge. Un check
+  sur 150 ko+ de texte a tué un conteneur borné à 1 GiB (OOM mesuré
+  2026-12-21) : les modèles de langue vivent dans le heap.
 - Alternatives écartées : appel direct navigateur → LanguageTool (CORS +
   fuite de l'adresse du conteneur + pas d'air-gap propre) ; correcteur
   natif du navigateur (qualité insuffisante en français, dépend de

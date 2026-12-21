@@ -43,7 +43,13 @@ interface LtMatch {
   length?: number;
   message?: string;
   replacements?: Array<{ value?: string }>;
-  rule?: { id?: string; type?: { name?: string } };
+  /** Structure réelle de LT 6.8 (vérifiée empiriquement 2026-12-21) :
+   *  `rule: { id, description, issueType, category: { id, name } }`. */
+  rule?: {
+    id?: string;
+    issueType?: string;
+    category?: { id?: string };
+  };
 }
 
 interface LtCheckResponse {
@@ -54,15 +60,18 @@ interface LtCheckResponse {
 const MAX_MATCHES = 200;
 const MAX_REPLACEMENTS = 5;
 
-/** Règles d'orthographe pure (squiggles rouges) : MORFOLOGIK_* (toutes
- *  langues) ou type annoncé « Real Spelling » / typo / orthographe. Le reste
- *  (grammaire, style…) reste un avertissement. */
+/** Règles d'orthographe pure (squiggles rouges). En LT 6.8 l'orthographe
+ *  française porte `FR_SPELLING_RULE` avec `issueType: "misspelling"` et
+ *  `category: { id: "TYPOS" }` (plus de MORFOLOGIK_* — vérifié empiriquement
+ *  2026-12-21) ; on accepte aussi l'ancien MORFOLOGIK_* pour compatibilité.
+ *  Le reste (grammaire, style, typographie…) reste un avertissement. */
 function isSpellingError(match: LtMatch): boolean {
-  const id = match.rule?.id ?? "";
-  const typeName = match.rule?.type?.name ?? "";
+  const rule = match.rule;
+  const id = rule?.id ?? "";
   return (
-    id.startsWith("MORFOLOGIK") ||
-    /real spelling|typo|orthographe|faute d'orthographe/i.test(typeName)
+    rule?.issueType === "misspelling" ||
+    rule?.category?.id === "TYPOS" ||
+    id.startsWith("MORFOLOGIK")
   );
 }
 
@@ -73,23 +82,35 @@ function degraded(language: string): SpellcheckResult {
 /**
  * Vérifie l'orthographe d'un texte via LanguageTool. Ne throw JAMAIS :
  * toute défaillance → `available: false` (l'appelant rend une réponse 200).
+ *
+ * ENCODAGE : `application/x-www-form-urlencoded`, PAS multipart — le HTTPServer
+ * embarqué de LanguageTool 6.8 (org.languagetool.server.HTTPServer, pas Tomcat)
+ * ne parse pas les parties multipart (« Missing 'text' or 'data' parameter »,
+ * vérifié empiriquement avec curl -F ET undici). L'urlencoded est supporté,
+ * avec le paramètre `language` (ce build rejette `languageCode` seul —
+ * « Missing 'language' parameter ») ; les deux sont envoyés par prudence.
  */
 export async function checkSpell(
   config: Config,
   text: string,
   language: string = "fr",
 ): Promise<SpellcheckResult> {
-  const form = new FormData();
-  form.set("text", text);
-  form.set("languageCode", language);
-  form.set("enabledOnly", "false");
+  const body = new URLSearchParams({
+    text,
+    language,
+    languageCode: language,
+    enabledOnly: "false",
+  });
 
   let payload: unknown;
   try {
     const response = await fetch(`${config.LANGUAGETOOL_URL.replace(/\/$/, "")}/v2/check`, {
       method: "POST",
-      body: form,
-      headers: { Accept: "application/json" },
+      body,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
       signal: AbortSignal.timeout(config.SPELLCHECK_TIMEOUT_MS),
     });
     if (!response.ok) return degraded(language);
