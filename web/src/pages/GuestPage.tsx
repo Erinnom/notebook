@@ -220,6 +220,16 @@ export function GuestPage() {
     editorViewRef.current = view;
   }, []);
 
+  // ---- double-clic sur l'aperçu → curseur dans la source (décision D20) ---
+  // Idem DocPage : le mapping vit dans `preview/source-map.ts`.
+  const handleGotoSource = useCallback((offset: number): void => {
+    const view = editorViewRef.current;
+    if (!view) return;
+    const pos = Math.max(0, Math.min(offset, view.state.doc.length));
+    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    view.focus();
+  }, []);
+
   const insertImage = useCallback(
     (imageMarkdown: string): void => {
       if (!bundle) return;
@@ -421,9 +431,21 @@ export function GuestPage() {
                 ) : null}
               </div>
               {previewTab === 'quick' ? (
-                <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />
+                <QuickPreview
+                  html={render.quickHtml}
+                  phase={render.quickPhase}
+                  error={render.quickError}
+                  source={body}
+                  onGotoSource={handleGotoSource}
+                />
               ) : (
-                <FaithfulPreview pdfUrl={render.pdfUrl} phase={render.pdfPhase} error={render.pdfError} />
+                <FaithfulPreview
+                  pdfUrl={render.pdfUrl}
+                  phase={render.pdfPhase}
+                  error={render.pdfError}
+                  source={body}
+                  onGotoSource={handleGotoSource}
+                />
               )}
             </section>
           </div>

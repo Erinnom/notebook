@@ -303,6 +303,17 @@ export function DocPage() {
     editorViewRef.current = view;
   }, []);
 
+  // ---- double-clic sur l'aperçu → curseur dans la source (décision D20) ---
+  // Le mapping texte → offset vit dans `preview/source-map.ts` ; la page ne
+  // fait que poser le curseur (sélection + focus + défilement dans la vue).
+  const handleGotoSource = useCallback((offset: number): void => {
+    const view = editorViewRef.current;
+    if (!view) return;
+    const pos = Math.max(0, Math.min(offset, view.state.doc.length));
+    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    view.focus();
+  }, []);
+
   const insertImage = useCallback(
     (imageMarkdown: string): void => {
       if (!bundle || readOnly) return;
@@ -511,9 +522,21 @@ export function DocPage() {
             ) : null}
           </div>
           {previewTab === 'quick' ? (
-            <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />
+            <QuickPreview
+              html={render.quickHtml}
+              phase={render.quickPhase}
+              error={render.quickError}
+              source={body}
+              onGotoSource={handleGotoSource}
+            />
           ) : (
-            <FaithfulPreview pdfUrl={render.pdfUrl} phase={render.pdfPhase} error={render.pdfError} />
+            <FaithfulPreview
+              pdfUrl={render.pdfUrl}
+              phase={render.pdfPhase}
+              error={render.pdfError}
+              source={body}
+              onGotoSource={handleGotoSource}
+            />
           )}
         </section>
       </div>

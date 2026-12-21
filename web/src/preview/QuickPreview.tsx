@@ -13,6 +13,9 @@
  * - Les clics sur les liens sont interceptés côté parent (handleLoad) :
  *   ancre interne → défilement ; lien externe → nouvel onglet. Sans cela,
  *   un clic naviguerait l'iframe et remplacerait le srcDoc (aperçu « planté »).
+ * - Le DOUBLE-CLIC place le curseur dans la source (décision D20) : le mot
+ *   sélectionné par le navigateur donne le focus exact, l'unité bloc le
+ *   contexte ; `source-map.ts` traduit en offset du document de l'éditeur.
  * - La FEUILLE imite la page PDF (blanche dans les deux thèmes — choix
  *   établi 2026-12-17) ; seul le « bureau » autour suit le thème de l'app.
  *   Une iframe sandboxée ne voit ni le DOM parent ni son thème : la valeur
@@ -23,6 +26,7 @@ import { useMemo, useRef } from 'react';
 
 import { useTheme, type Theme } from '../theme';
 import type { RenderPhase } from './useRender';
+import { resolveTargetOffset, targetFromElement } from './source-map';
 
 /** CSP stricte pour le document autonome (D11). */
 const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
@@ -64,7 +68,11 @@ export function withCsp(html: string, theme: Theme = 'light'): string {
  * - tout autre lien → `preventDefault` + ouverture dans un nouvel onglet
  *   (window.open côté parent, donc non bridé par la sandbox).
  */
-export function guardPreviewClick(event: Event): void {
+export function guardPreviewClick(event: MouseEvent): void {
+  // Deuxième clic d'un double-clic (`detail === 2`) : c'est le gestionnaire
+  // `dblclick` qui prend le relais (curseur dans la source — D20). Sans cet
+  // écart, un double-clic sur un lien ouvrirait DEUX onglets.
+  if (event.detail > 1) return;
   // `instanceof Element` échoue INTER-REALME : la cible du clic appartient
   // au document de l'iframe, pas au realm parent. `nodeType === 1`
   // (ELEMENT_NODE) traverse les realms sans ambiguïté.
@@ -92,9 +100,14 @@ export interface QuickPreviewProps {
   html: string | null;
   phase: RenderPhase;
   error: string | null;
+  /** Source Markdown (document de l'éditeur) — mapping double-clic → curseur
+   *  (décision D20). */
+  source: string;
+  /** Double-clic résolu en offset dans la source. */
+  onGotoSource?: (offset: number) => void;
 }
 
-export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
+export function QuickPreview({ html, phase, error, source, onGotoSource }: QuickPreviewProps) {
   const { theme } = useTheme();
   const srcDoc = useMemo(() => (html ? withCsp(html, theme) : null), [html, theme]);
 
@@ -105,6 +118,14 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
      l'origine partagée. */
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const scrollRef = useRef(0);
+
+  /* Double-clic → curseur dans la source (D20) : le gestionnaire vit dans le
+     closure de `handleLoad` mais lit des RÉFÉRENCES — la source et le
+     callback peuvent changer entre deux chargements du srcDoc. */
+  const sourceRef = useRef(source);
+  const gotoSourceRef = useRef(onGotoSource);
+  sourceRef.current = source;
+  gotoSourceRef.current = onGotoSource;
 
   /* Clics sur les liens (bug utilisateur 2026-12-20 : « le lien de la note
      de bas de page fait planter l'aperçu ») — voir `guardPreviewClick`. */
@@ -120,7 +141,22 @@ export function QuickPreview({ html, phase, error }: QuickPreviewProps) {
       { passive: true },
     );
     doc.addEventListener('click', guardPreviewClick);
+    doc.addEventListener('dblclick', handlePreviewDblClick);
     win.scrollTo(0, scrollRef.current);
+  };
+
+  /* Double-clic sur un élément de l'aperçu (exigence utilisateur
+     2026-12-21) : le mot sélectionné par le navigateur est le focus le plus
+     fidèle ; l'unité bloc fournit le contexte de désambiguïsation. */
+  const handlePreviewDblClick = (event: Event): void => {
+    const target = event.target as Node | null;
+    if (!target || target.nodeType !== 1) return;
+    const doc = event.currentTarget as Document;
+    const selection = doc.getSelection()?.toString() ?? '';
+    const elementTarget = targetFromElement(target as Element, selection);
+    if (!elementTarget) return;
+    const offset = resolveTargetOffset(sourceRef.current, elementTarget);
+    if (offset !== null) gotoSourceRef.current?.(offset);
   };
 
   return (

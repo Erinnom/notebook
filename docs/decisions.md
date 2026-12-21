@@ -389,3 +389,41 @@ fonctionner en air gap, sans connexion internet ».
   fuite de l'adresse du conteneur + pas d'air-gap propre) ; correcteur
   natif du navigateur (qualité insuffisante en français, dépend de
   l'installation de l'utilisateur).
+
+### D20 — Double-clic sur l'aperçu → curseur dans la source (2026-12-21)
+
+Exigence utilisateur : « Lorsque je double clic sur un élément du visuel
+compilé (rapide et fidèle) alors l'éditeur place mon curseur exactement là
+dans le code markdown. »
+
+- **Mapping 100 % client** (`web/src/preview/source-map.ts`) : ni le HTML de
+  pandoc ni le PDF ne portent de positions source. On compare donc des TEXTES
+  normalisés : `canonizeSource` retire la syntaxe Markdown (titres, listes,
+  citations, clôtures, HR, frontmatter, emphases, liens, images, notes…) en
+  conservant un tableau caractère → offset ; `normalizeRendered` replie la
+  typographie pandoc (guillemets courbes, tirets, élisions, espaces
+  insécables) pour rendre les deux côtés comparables.
+- **Désambiguïsation** : le texte du BLOC cliqué (paragraphe, ligne de liste…)
+  fournit le contexte ; le mot sélectionné par le navigateur au double-clic
+  (sélection native) donne le focus exact. Replis progressifs : chiffres
+  retirés (renvois de notes exposants collés au texte), plus long préfixe puis
+  plus long suffixe de mots (textes décoratifs rendus, ex. « Page 3 — … »).
+  Sans aucun match : le double-clic ne fait rien (jamais de curseur au hasard).
+- **Cible = `body` de l'éditeur** (Y.Text), PAS le markdown composé : les
+  offsets doivent vivre dans les coordonnées de l'éditeur (`source` passé aux
+  deux aperçus depuis DocPage/GuestPage ; `handleGotoSource` pose la
+  sélection, défile et met le focus).
+- **Aperçu rapide** : listener `dblclick` dans le document de l'iframe
+  (same-origin, sans allow-scripts) ; `guardPreviewClick` s'écarte désormais
+  sur `detail > 1` — un double-clic sur un lien n'ouvre plus deux onglets.
+- **Aperçu fidèle** : couche de texte INVISIBLE par page (`nb-pdf-textlayer`,
+  un span transparent par `TextItem` aux coordonnées écran) — test de clic +
+  sélection native du mot, sans toucher au rendu canvas. La ligne est
+  reconstruite depuis les items de même ligne de base (réinsertion d'espaces
+  au-delà d'un écart significatif — le justifiage étire les espaces, le
+  crénage reste < 1 px). Le PDF ne portant aucune position source, c'est le
+  SEUL moyen d'atteindre l'exactitude demandée.
+- Alternatives écartées : positions portées par le worker (exigeait des
+  modifications pandoc/Lua + PDF introuvable à la lecture) ; attribution de
+  zones par page PDF (fragile aux sauts de ligne) ; double-clic = sélection
+  seule (ne remplit pas l'exigence « exactement là »).

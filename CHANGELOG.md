@@ -4,6 +4,13 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **Double-clic → curseur dans la source** — décision D20 : un double-clic sur
+  un élément des aperçus RAPIDE et FIDÈLE place le curseur de l'éditeur
+  exactement à la position correspondante dans le code Markdown (mapping
+  texte normalisé côté client, désambiguïsation par le bloc + le mot
+  sélectionné). L'aperçu fidèle reçoit une couche de texte invisible par
+  page (test de clic + sélection native). Un double-clic sur un lien n'ouvre
+  plus deux onglets.
 - **Orthographe LanguageTool (air-gap)** — décision D19 : service compose
   `languagetool` (image épinglée par digest, réseau interne `spellcheck` sans
   sortie Internet), proxy serveur `POST /api/spellcheck` (+ variante invité)

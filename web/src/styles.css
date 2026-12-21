@@ -1091,8 +1091,25 @@ textarea,
 }
 
 .nb-pdf-page {
+  position: relative;
   background: var(--nb-paper);
   box-shadow: var(--shadow-md);
+}
+
+/* Couche de texte INVISIBLE au-dessus du canvas (double-clic → source,
+   décision D20) : texte transparent = sélection native du mot + test de
+   clic ; le rendu canvas reste le seul affichage. */
+.nb-pdf-textlayer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.nb-pdf-textlayer > span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
 }
 
 /* ------------------------------------------------------------- partages */

@@ -265,7 +265,12 @@ describe('withCsp (QuickPreview)', () => {
 describe('QuickPreview (iframe sandboxée)', () => {
   it('allow-same-origin (lecture du scroll) mais JAMAIS allow-scripts', () => {
     const { container } = render(
-      <QuickPreview html="<html><head></head><body>x</body></html>" phase="done" error={null} />,
+      <QuickPreview
+        html="<html><head></head><body>x</body></html>"
+        phase="done"
+        error={null}
+        source=""
+      />,
     );
     const iframe = container.querySelector(
       '[data-testid="quick-iframe"]',
@@ -324,6 +329,17 @@ describe('QuickPreview (iframe sandboxée)', () => {
 
     // Clic hors lien : rien ne se passe.
     click(document.querySelector('p') as Element);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    // Deuxième clic d'un DOUBLE-CLIC (`detail === 2`) : le guard s'efface —
+    // c'est le gestionnaire dblclick qui prend le relais (D20), sans ouvrir
+    // un second onglet sur le même lien.
+    const secondClick = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 2,
+    });
+    external.dispatchEvent(secondClick);
     expect(open).toHaveBeenCalledTimes(1);
 
     open.mockRestore();
