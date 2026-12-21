@@ -82,14 +82,18 @@ describe('GuestPage', () => {
     expect(screen.getByTestId('guest-project-name').textContent).toBe('Projet partagé');
     expect(screen.getByText(/Lecture seule · invité : Alice/)).toBeTruthy();
 
-    // Éditeur en lecture seule (role=read).
-    const content = container.querySelector('.cm-content');
-    expect(content?.getAttribute('contenteditable')).not.toBe('true');
-
-    // Provider créé avec le jeton, le document et le pseudo.
-    expect(createCollabProvider).toHaveBeenCalledWith(
-      expect.objectContaining({ documentId: 'doc-1', token: 'tok-abc', pseudo: 'Alice' }),
+    // Provider créé avec le jeton, le document et le pseudo (asynchrone :
+    // le join s'effectue après la résolution du lien — waitFor sous charge).
+    await waitFor(() =>
+      expect(createCollabProvider).toHaveBeenCalledWith(
+        expect.objectContaining({ documentId: 'doc-1', token: 'tok-abc', pseudo: 'Alice' }),
+      ),
     );
+
+    // Éditeur en lecture seule (role=read).
+    await waitFor(() => expect(container.querySelector('.cm-content')).toBeTruthy());
+    const content = container.querySelector('.cm-content')!;
+    expect(content.getAttribute('contenteditable')).not.toBe('true');
 
     // Rendu invité démarré via /api/s/{token}/render avec le pseudo ET le
     // documentId ouvert (décision D17).
