@@ -4,6 +4,29 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **Orthographe LanguageTool (air-gap)** — décision D19 : service compose
+  `languagetool` (image épinglée par digest, réseau interne `spellcheck` sans
+  sortie Internet), proxy serveur `POST /api/spellcheck` (+ variante invité)
+  avec dégradation gracieuse (`available: false` si LT est absent — l'édition
+  continue), squiggles + suggestions de remplacement dans l'éditeur
+  (langue = champ YAML `lang`, défaut français), sonde `spellcheck` dans
+  `/api/health`, procédure `docker save`/`load` documentée (README « Mode
+  air-gap »).
+- **Démarrage à vide** — décision D18 : un compte neuf commence SANS projet
+  « Mes documents » pré-créé (état vide conçu au tableau de bord) ; le projet
+  par défaut n'est créé à la demande que par la création d'un document sans
+  `projectId`.
+- **Éditeur** : alignement des numéros de ligne avec les lignes de texte
+  (hauteur de ligne du gutter calée sur celle du contenu, thèmes clair et
+  sombre) et curseur de taille constante sur les lignes vides (ZWSP en
+  pseudo-élément — toutes les mesures de moteur confondues).
+- **Aperçu rapide** : le filet sous les tableaux (booktabs) ne s'étale plus
+  sur toute la largeur de la page — il suit la largeur naturelle du tableau
+  (`display: table`, `width: auto`, `max-width: 100%`).
+- **Aperçu fidèle** : rendu PDF MANUEL — plus de compilation automatique après
+  2 s d'inactivité ; bouton « Relancer le rendu PDF » + signal discret
+  « contenu modifié depuis le dernier rendu » quand le PDF affiché est
+  obsolète (page document et page invité).
 - **Panneau « En-tête YAML », groupe Avancé** : champs du journal des
   modifications — ajout/suppression d'entrées (version, date, auteur,
   modifications), sérialisées en liste YAML `changelog` consommée par le

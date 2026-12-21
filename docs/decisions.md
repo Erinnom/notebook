@@ -26,6 +26,7 @@ numérotée (Dn) et référencée par les briefs de sous-agents.
 | TeX Live | **2026** (relu 2026-03-01) | image `texlive/texlive` (tag `full`/`latest-full`, TL 2026) — digest à figer ; INFRA peut amincir |
 | Pandoc | **3.14** (2026-11-10) | binaire GitHub releases, SHA-256 épinglé, installé dans l'image worker |
 | Polices | `fonts-dejavu`, `fonts-noto` (+ maths) | installées dans l'image worker pour XeLaTeX/`fontspec` |
+| LanguageTool | **6.8** (dockerupdate-1, 2026-11-25) | `erikvl87/languagetool:6.8-dockerupdate-1@sha256:4010609d…` — proxy d'orthographe, réseau interne `spellcheck` (D19) |
 
 > Node 26 est le choix : LTS courant, aligné sur la machine hôte (v26.13.1), support
 > long. Node 24 reste en maintenance LTS si ever besoin de recul.
@@ -333,3 +334,51 @@ ouvre **le PROJET entier** — tous ses documents, présents et à venir.
 - Alternative écartée : garder le partage au document et n'ajouter qu'une option
   « partager le projet » — deux mécanismes à maintenir, et l'utilisateur voulait
   UN parcours : un lien = le projet.
+
+### D18 — Démarrage à vide : aucun projet pré-créé pour un compte neuf
+L'utilisateur demande (2026-12-21) : un nouvel utilisateur inscrit doit commencer
+sur une session **vide** — pas de projet « Mes documents » pré-créé.
+
+- **Server** : `GET /api/projects` ne déclenche plus `ensureDefaultProject` —
+  la liste d'un compte neuf est vide ; le tableau de bord affiche l'état vide
+  conçu (`projects-empty`, déjà en place côté front).
+- **Repli conservé** : `ensureDefaultProject` n'est appelé QUE par la création
+  d'un document SANS `projectId` (routes/documents) — un client automatisé qui
+  crée un document sans projet obtient toujours « Mes documents » à la demande.
+- **Remplace** le point « la liste n'est jamais vide » de D16 (le reste de D16 —
+  projets, déplacement, confidentialité — inchangé).
+- Alternative écartée : cacher le projet par défaut côté front — la création
+  fantôme subsisterait en base et réapparaîtrait au premier partage/import.
+
+### D19 — Orthographe LanguageTool : proxy serveur, air-gap par conception
+L'utilisateur demande (2026-12-21) une correction orthographique « qui doit
+fonctionner en air gap, sans connexion internet ».
+
+- **Image épinglée** : `docker.io/erikvl87/languagetool:6.8-dockerupdate-1`
+  par digest (`@sha256:4010609d…`, index OCI multi-arch) — image dérivée des
+  releases officielles LanguageTool (alpine + JRE 17 headless, utilisateur
+  non-root, curl embarqué). Procédure air-gap documentée (README « Mode
+  air-gap ») : `docker save` sur une machine connectée, `docker load` sur la
+  machine isolée — AUCUN appel réseau au runtime.
+- **Réseau interne** : nouveau réseau compose `spellcheck` (`internal: true`,
+  aucune sortie Internet, comme `render`) ; seul le server le rejoint. Le
+  navigateur ne parle QU'à son propre origin (CSP propre, pas de CORS).
+- **Proxy serveur** : `POST /api/spellcheck` (session) et
+  `POST /api/s/:token/spellcheck` (invité, jeton = preuve) relaient vers
+  `LANGUAGETOOL_URL` (défaut `http://languagetool:8010`) ; texte borné
+  (200 ko), langue validée (défaut `fr`, suivi du champ YAML `lang` du
+  document), suggestions plafonnées à 5, matches à 200.
+- **Dégradation gracieuse** : toute panne LT (DNS, timeout 5 s, HTTP non-2xx,
+  JSON invalide) → `200 { available: false, matches: [] }` — l'édition
+  continue, jamais de 5xx. `GET /api/health` expose `spellcheck: ok|down`
+  (informatif : ne dégrade jamais le 200).
+- **Front** : extension `@codemirror/lint` (déjà dépendance) — debounce
+  750 ms, squiggles rouge (orthographe pure) / orange (grammaire, style),
+  tooltips avec actions de remplacement rapide (clic → correction). Jamais en
+  lecture seule.
+- **Ressources** : JVM bornée (`Java_Xms=256m`, `Java_Xmx=768m`), limites
+  compose `1 CPU / 1 GiB / 256 pids` — ajustables selon la charge.
+- Alternatives écartées : appel direct navigateur → LanguageTool (CORS +
+  fuite de l'adresse du conteneur + pas d'air-gap propre) ; correcteur
+  natif du navigateur (qualité insuffisante en français, dépend de
+  l'installation de l'utilisateur).
