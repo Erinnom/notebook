@@ -27,6 +27,7 @@ import { healthRoutes } from "./routes/health.js";
 import { projectRoutes } from "./routes/projects.js";
 import { renderRoutes } from "./routes/render.js";
 import { shareRoutes } from "./routes/shares.js";
+import { spellcheckRoutes } from "./routes/spellcheck.js";
 
 export interface BuildAppOptions {
   /** Racine de la SPA buildée (null/absente → pas de service statique). */
@@ -170,6 +171,7 @@ export async function buildApp(
   await shareRoutes(app, deps);
   await assetRoutes(app, deps);
   await renderRoutes(app, deps);
+  await spellcheckRoutes(app, deps);
   await guestRoutes(app, deps);
 
   /* ------------------------------------------------------- repli SPA */

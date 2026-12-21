@@ -25,6 +25,7 @@ import type {
   Share,
   ShareCreated,
   ShareResolution,
+  SpellcheckResponse,
   User,
 } from './types';
 
@@ -283,6 +284,32 @@ export const api = {
 
   guestRenderStatus(token: string, jobId: string, signal?: AbortSignal): Promise<RenderStatus> {
     return apiRequest<RenderStatus>(`/api/s/${enc(token)}/renders/${enc(jobId)}`, { signal });
+  },
+
+  /* ------------------------------------------------------- orthographe */
+
+  /** Vérification d'orthographe (proxy LanguageTool, décision D19).
+   *  Réponse toujours 200 ; `available: false` = dégradation gracieuse. */
+  spellcheck(text: string, language: string, signal?: AbortSignal): Promise<SpellcheckResponse> {
+    return apiRequest<SpellcheckResponse>('/api/spellcheck', {
+      method: 'POST',
+      body: { text, language },
+      signal,
+    });
+  },
+
+  /** Vérification d'orthographe invité (jeton dans le chemin, D17/D19). */
+  guestSpellcheck(
+    token: string,
+    text: string,
+    language: string,
+    signal?: AbortSignal,
+  ): Promise<SpellcheckResponse> {
+    return apiRequest<SpellcheckResponse>(`/api/s/${enc(token)}/spellcheck`, {
+      method: 'POST',
+      body: { text, language },
+      signal,
+    });
   },
 };
 

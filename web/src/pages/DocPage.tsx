@@ -29,8 +29,9 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { exportPdfPath, resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import type { SpellcheckFetch } from '../editor/spellcheck';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, parseFieldsFromYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -195,6 +196,21 @@ export function DocPage() {
 
   // ---- lecture seule (défensive) ------------------------------------------
   const readOnly = Boolean(doc?.ownerId && user && doc.ownerId !== user.id);
+
+  // ---- orthographe (LanguageTool, décision D19) ----------------------------
+  // La langue suit le champ YAML `lang` du document (défaut « fr »). Référence
+  // stable : l'adaptateur fourni à l'éditeur est mémorisé [] (la vue CM est
+  // recréée à chaque changement de prop — voir MarkdownEditor).
+  const spellcheckLangRef = useRef('fr');
+  useEffect(() => {
+    const lang = parseFieldsFromYaml(yaml).lang?.trim();
+    spellcheckLangRef.current = lang || 'fr';
+  }, [yaml]);
+
+  const spellcheckFetch = useCallback<SpellcheckFetch>(
+    (text) => api.spellcheck(text, spellcheckLangRef.current),
+    [],
+  );
 
   // ---- adapter de rendu (utilisateur) --------------------------------------
   const renderApi = useMemo<RenderApi>(
@@ -444,6 +460,7 @@ export function DocPage() {
                 awareness={bundle.awareness}
                 readOnly={readOnly}
                 onReady={handleEditorReady}
+                spellcheck={readOnly ? undefined : spellcheckFetch}
               />
             ) : (
               <Spinner label="Initialisation" />

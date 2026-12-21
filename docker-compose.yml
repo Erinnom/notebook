@@ -8,6 +8,8 @@
 #   frontend : caddy <-> server            (proxy HTTP/WS, sortie possible)
 #   backend  : server <-> db, server <-> redis
 #   render   : worker <-> redis            (interne, SANS sortie Internet)
+#   spellcheck : server <-> languagetool   (interne, SANS sortie Internet —
+#              air-gap, décision D19)
 #
 # Volumes :
 #   db-data, redis-data                   (persistance)
@@ -85,6 +87,10 @@ services:
       RENDER_MAX_PAGES: ${RENDER_MAX_PAGES:-400}
       REMOTE_IMAGE_ALLOW_HTTP: ${REMOTE_IMAGE_ALLOW_HTTP:-false}
       REMOTE_IMAGE_ALLOW_PRIVATE: ${REMOTE_IMAGE_ALLOW_PRIVATE:-false}
+      # Proxy d'orthographe LanguageTool (décision D19) : le server est le
+      # seul à joindre le serveur LT (réseau interne `spellcheck`, air-gap).
+      LANGUAGETOOL_URL: ${LANGUAGETOOL_URL:-http://languagetool:8010}
+      SPELLCHECK_TIMEOUT_MS: ${SPELLCHECK_TIMEOUT_MS:-5000}
       RATE_LIMIT_WINDOW_SEC: ${RATE_LIMIT_WINDOW_SEC:-60}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-600}
       UPLOADS_DIR: /uploads
@@ -124,9 +130,49 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # LT n'est PAS condition de démarrage du server : la JVM met ~30-60 s à
+      # être prête, et sans elle le server dégrade gracieusement (D19).
+      languagetool:
+        condition: service_started
     networks:
       - frontend
       - backend
+      - spellcheck
+
+  # ---------------------------------------------------------------- LanguageTool
+  # Correcteur orthographique (décision D19, 2026-12-21) : image épinglée par
+  # digest (index multi-arch), réseau interne SANS sortie Internet (air-gap :
+  # voir README « Mode air-gap » pour la procédure docker save/load).
+  # Le server est le seul à le joindre (proxy /api/spellcheck) ; le navigateur
+  # ne parle qu'à son propre origin. Image dérivée des releases officielles
+  # (erikvl87/languagetool, alpine + JRE 17 headless, utilisateur non-root,
+  # curl embarqué pour le healthcheck). Heap JVM borné : ajustable via
+  # Java_Xms/Java_Xmx + limites deploy si needed.
+  languagetool:
+    image: docker.io/erikvl87/languagetool:6.8-dockerupdate-1@sha256:4010609d184061db012accb65526349cddc7c15166c150b8b6bf69e465ffd731
+    restart: unless-stopped
+    environment:
+      Java_Xms: 256m
+      Java_Xmx: 768m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Healthcheck déclaré ici (et non dans l'image uniquement) : même raison
+    # que pour le server (podman compose applique le healthcheck compose).
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8010/v2/languages"]
+      interval: 20s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+          pids: 256
+    networks:
+      - spellcheck
 
   # ---------------------------------------------------------------- Worker
   # Rendu pandoc + filtres Lua + XeLaTeX (contracts/architecture.md §6).
@@ -238,6 +284,9 @@ networks:
   render:
     driver: bridge
     internal: true          # le worker n'a aucune sortie Internet
+  spellcheck:
+    driver: bridge
+    internal: true          # LanguageTool : aucune sortie Internet (D19)
 
 volumes:
   db-data:

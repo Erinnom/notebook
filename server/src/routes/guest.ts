@@ -26,6 +26,8 @@ import { findRenderJobForProject } from "../db/queries/renderJobs.js";
 import { enqueueRender } from "../render/queue.js";
 import { readResultFile } from "../render/results.js";
 import { renderStatusJson, type RenderJobView } from "./render.js";
+import { SpellcheckBody } from "./spellcheck.js";
+import { checkSpell } from "../lib/spellcheck.js";
 
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -141,5 +143,15 @@ export async function guestRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       .header("Content-Length", file.body.byteLength)
       .header("Cache-Control", "private, no-store")
       .send(file.body);
+  });
+
+  /* ------------------------------------- orthographe invité (D19) */
+  // Même proxy que /api/spellcheck ; le jeton de partage est la preuve
+  // (aucun cookie ni CSRF — hook onRequest déjà exempt /api/s/*).
+  app.post("/api/s/:token/spellcheck", async (request) => {
+    const token = (request.params as { token: string }).token;
+    await resolveGuestShare(deps, token);
+    const body = parse(SpellcheckBody, request.body ?? {});
+    return checkSpell(deps.config, body.text, body.language ?? "fr");
   });
 }

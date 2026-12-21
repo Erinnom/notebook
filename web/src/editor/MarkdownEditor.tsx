@@ -24,6 +24,7 @@ import * as Y from 'yjs';
 import { cmPositionToYjsOffset, setLocalPresence } from '../collab/ydoc';
 import { markdownExtensions } from './markdown';
 import { remoteCursorLabels } from './cursors';
+import { spellcheckLinter, type SpellcheckFetch } from './spellcheck';
 import { useTheme } from '../theme';
 
 /** Throttle de la publication de présence (pas de spam à chaque frappe). */
@@ -38,6 +39,9 @@ export interface MarkdownEditorProps {
   onReady?: (view: EditorView) => void;
   /** Callback sur chaque changement de contenu (aperçus). */
   onContentChange?: (markdown: string) => void;
+  /** Vérification orthographique (proxy LanguageTool, décision D19).
+   *  Absente (ou document en lecture seule) → aucune vérification. */
+  spellcheck?: SpellcheckFetch;
 }
 
 /**
@@ -317,6 +321,7 @@ export function MarkdownEditor({
   readOnly = false,
   onReady,
   onContentChange,
+  spellcheck,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   // Le thème éditeur suit le thème de l'app (store module-level, voir
@@ -385,6 +390,13 @@ export function MarkdownEditor({
       }),
     ];
 
+    // Orthographe (décision D19) : vérification différée via le proxy
+    // LanguageTool du server. Jamais en lecture seule, jamais sans
+    // adaptateur fourni — l'absence d'adaptateur = pas de squiggles.
+    if (spellcheck && !readOnly) {
+      extensions.push(spellcheckLinter(spellcheck));
+    }
+
     view = new EditorView({
       state: EditorState.create({ extensions }),
       parent: host,
@@ -420,9 +432,9 @@ export function MarkdownEditor({
     // La vue est recréée si readOnly change (EditorState.readOnly figé à la
     // création) ET si le thème de l'app change (le thème éditeur est figé à
     // la création de la vue). ytext/awareness sont stables par document
-    // (gérés par l'appelant) ; onReady/onContentChange doivent être stables
-    // (useCallback).
-  }, [readOnly, theme, ytext, awareness, onReady, onContentChange]);
+    // (gérés par l'appelant) ; onReady/onContentChange/spellcheck doivent
+    // être stables (useCallback).
+  }, [readOnly, theme, ytext, awareness, onReady, onContentChange, spellcheck]);
 
   return (
     <div

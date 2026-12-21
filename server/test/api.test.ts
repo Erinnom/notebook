@@ -65,7 +65,7 @@ describe("API complète + rendu E2E", () => {
 
   /* ------------------------------------------------------------ health */
 
-  it("GET /api/health → 200 {status:ok,db:ok,redis:ok}", async () => {
+  it("GET /api/health → 200 {status:ok,db:ok,redis:ok,spellcheck}", async () => {
     const res = await apiCall(app, "GET", "/api/health");
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ status: "ok", db: "ok", redis: "ok" });

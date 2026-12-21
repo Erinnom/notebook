@@ -43,7 +43,9 @@ export interface TestEnv {
   stop(): Promise<void>;
 }
 
-export async function startTestEnv(): Promise<TestEnv> {
+export async function startTestEnv(
+  overrides: Record<string, string> = {},
+): Promise<TestEnv> {
   const tmpRoot = await mkdtemp("/tmp/opencode/nb-test-");
   const config = loadConfig({
     NODE_ENV: "test",
@@ -60,6 +62,8 @@ export async function startTestEnv(): Promise<TestEnv> {
     UPLOADS_DIR: path.join(tmpRoot, "uploads"),
     RESULTS_DIR: path.join(tmpRoot, "results"),
     PUBLIC_URL: "http://localhost:3000",
+    // Surcharges ponctuelles (ex. LANGUAGETOOL_URL vers un stub local).
+    ...overrides,
   });
 
   const pool = new Pool({ connectionString: config.DATABASE_URL, max: 5 });

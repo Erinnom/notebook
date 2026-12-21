@@ -30,8 +30,9 @@ import { createCollabProvider } from '../collab/provider';
 import { createCollabDoc, initLocalUser, pickTabColor, type CollabDoc } from '../collab/ydoc';
 import { resolveResultUrl } from '../config';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import type { SpellcheckFetch } from '../editor/spellcheck';
 import { insertMarkdownAtCursor } from '../editor/images';
-import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
+import { applyYaml, clearYaml, composeMarkdown, migrateFrontmatter, observeYaml, parseFieldsFromYaml, readYaml, seedDefaultYaml, serializeYaml, type FrontmatterFields } from '../frontmatter';
 import { FaithfulPreview } from '../preview/FaithfulPreview';
 import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
@@ -191,6 +192,20 @@ export function GuestPage() {
     pseudo: pseudo || undefined,
     api: renderApi,
   });
+
+  // ---- orthographe (LanguageTool, décision D19) ----------------------------
+  // Langue : champ YAML `lang` du document (défaut « fr ») ; référence stable
+  // pour que l'adaptateur mémorisé [] ne force pas la recréation de la vue CM.
+  const spellcheckLangRef = useRef('fr');
+  useEffect(() => {
+    const lang = parseFieldsFromYaml(yaml).lang?.trim();
+    spellcheckLangRef.current = lang || 'fr';
+  }, [yaml]);
+
+  const spellcheckFetch = useCallback<SpellcheckFetch>(
+    (text) => api.guestSpellcheck(token, text, spellcheckLangRef.current),
+    [token],
+  );
 
   const handleJoin = (event: FormEvent): void => {
     event.preventDefault();
@@ -358,6 +373,7 @@ export function GuestPage() {
                     awareness={bundle.awareness}
                     readOnly={readOnly}
                     onReady={handleEditorReady}
+                    spellcheck={readOnly ? undefined : spellcheckFetch}
                   />
                 ) : (
                   <Spinner label="Initialisation" />

@@ -80,6 +80,43 @@ BACKUP_DIR=/chemin BACKUP_KEEP=30 ./infra/backup.sh
 
 Détails : `infra/README.md` et `infra/REPORT-phase2.md`.
 
+## Mode air-gap
+
+L'application fonctionne **sans connexion Internet** : le worker (rendu) et
+le serveur LanguageTool (orthographe, décision D19) sont sur des réseaux
+internes sans sortie. Seule la première construction/initialisation nécessite
+un accès au registre d'images.
+
+Sur une machine **connectée**, récupérer les images (celles du compose :
+Caddy, PostgreSQL, Redis, LanguageTool — les images server/worker sont
+construites localement) :
+
+```bash
+docker compose pull caddy db redis languagetool
+docker save -o notebook-images.tar \
+  docker.io/library/caddy:2.11.9-alpine \
+  docker.io/library/postgres:18-alpine \
+  docker.io/library/redis:8-alpine \
+  docker.io/erikvl87/languagetool:6.8-dockerupdate-1
+```
+
+Transférer le fichier sur la machine **isolée**, puis :
+
+```bash
+docker load -i notebook-images.tar
+docker compose up -d --build --wait
+```
+
+Vérifier que l'orthographe est disponible (sonde publique, D19) :
+
+```bash
+curl -s http://localhost:${HTTP_PORT:-80}/api/health   # "spellcheck": "ok"
+```
+
+Sans l'image LanguageTool, la stack démarre quand même : la vérification
+d'orthographe se dégrade gracieusement (`"spellcheck": "down"`, l'édition
+continue sans squiggles).
+
 ## Tests
 
 Les suites s'exécutent depuis la racine :

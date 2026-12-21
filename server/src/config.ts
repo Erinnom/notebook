@@ -42,6 +42,14 @@ const EnvSchema = z.object({
   RENDER_MAX_PAGES: z.coerce.number().int().positive().default(400),
   RATE_LIMIT_WINDOW_SEC: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(600),
+  /** Serveur LanguageTool (décision D19) : proxy côté server — le navigateur
+   *  ne parle QU'à cette origine. En compose : réseau interne `spellcheck`
+   *  sans sortie Internet (air-gap). Injoignable → dégradation silencieuse
+   *  (`available: false`), jamais d'erreur pour l'utilisateur. */
+  LANGUAGETOOL_URL: z.string().min(1).default("http://languagetool:8010"),
+  /** Délai maximum d'une vérification d'orthographe (ms). Au-delà : la
+   *  vérification est déclarée indisponible (l'édition continue). */
+  SPELLCHECK_TIMEOUT_MS: z.coerce.number().int().positive().default(5_000),
   UPLOADS_DIR: z.string().min(1).default("/uploads"),
   RESULTS_DIR: z.string().min(1).default("/results"),
   /** Racine de la SPA buildée servie en statique (image Docker : /app/public). */

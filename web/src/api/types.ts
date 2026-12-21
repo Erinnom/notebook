@@ -13,6 +13,8 @@ export interface HealthResponse {
   status: string;
   db?: string;
   redis?: string;
+  /** État du proxy d'orthographe (informatif — ne dégrade jamais le 200). */
+  spellcheck?: string;
 }
 
 /** components/schemas/User */
@@ -173,4 +175,24 @@ export interface ErrorBody {
     message: string;
     details?: unknown;
   };
+}
+
+/* ---------------------------------------------------------- orthographe */
+
+/** Une correction potentielle signalée par LanguageTool (proxy server, D19). */
+export interface SpellcheckMatch {
+  from: number;
+  to: number;
+  severity: 'error' | 'warning';
+  message: string;
+  /** Suggestions de remplacement (≤ 5). */
+  replacements: string[];
+}
+
+/** POST /api/spellcheck — réponse TOUJOURS 200 : `available: false` quand
+ *  LanguageTool est injoignable (dégradation gracieuse, édition continue). */
+export interface SpellcheckResponse {
+  available: boolean;
+  language: string;
+  matches: SpellcheckMatch[];
 }
