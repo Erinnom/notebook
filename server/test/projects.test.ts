@@ -73,34 +73,38 @@ describe("couche projets", () => {
 
   /* ------------------------------------------------- compte neuf / défaut */
 
-  it("compte neuf : « Mes documents » créé à la demande (liste jamais vide)", async () => {
+  it("compte neuf : liste vide ; « Mes documents » seulement à la demande", async () => {
+    // Démarrage à vide (exigence utilisateur 2026-12-21) : aucun projet
+    // pré-créé — le GET ne déclenche plus de création.
     const items = await listProjects(alice);
-    expect(items).toHaveLength(1);
-    expect(items[0]!.name).toBe("Mes documents");
-    expect(items[0]!.documentCount).toBe(0);
-    expect(typeof items[0]!.updatedAt).toBe("string");
-
-    // Idempotent : un second GET ne duplique pas le projet.
+    expect(items).toHaveLength(0);
     const again = await listProjects(alice);
-    expect(again).toHaveLength(1);
+    expect(again).toHaveLength(0);
 
-    // Un autre compte neuf a SON propre projet par défaut.
+    // Un autre compte neuf démarre également à vide.
     const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
-    const bobsItems = await listProjects(bob);
-    expect(bobsItems).toHaveLength(1);
-    expect(bobsItems[0]!.name).toBe("Mes documents");
-    expect(bobsItems[0]!.id).not.toBe(items[0]!.id);
+    expect(await listProjects(bob)).toHaveLength(0);
+
+    // « Mes documents » n'apparaît QUE via la création d'un document sans
+    // projectId (ensureDefaultProject) — et reste propre à chaque compte.
+    const doc = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Premier document" },
+    });
+    expect(doc.statusCode).toBe(201);
+    const after = await listProjects(alice);
+    expect(after.map((p) => p.name)).toEqual(["Mes documents"]);
+    expect(after[0]!.documentCount).toBe(1);
+    expect(typeof after[0]!.updatedAt).toBe("string");
+    expect(await listProjects(bob)).toHaveLength(0);
   });
 
   it("création + renommage de projets ; validations du nom", async () => {
-    // Le projet par défaut « Mes documents » est créé à la demande (D16) :
-    // première visite (GET /api/projects) → il apparaît.
-    await listProjects(alice);
     const alpha = await createProject(alice, "Alpha");
     expect(alpha).toBeTruthy();
 
     const items = await listProjects(alice);
-    expect(items.map((p) => p.name).sort()).toEqual(["Alpha", "Mes documents"]);
+    expect(items.map((p) => p.name).sort()).toEqual(["Alpha"]);
 
     const renamed = await apiCall(app, "PATCH", `/api/projects/${alpha}`, {
       session: alice,
@@ -137,7 +141,6 @@ describe("couche projets", () => {
   /* --------------------------------------------- documents et projets */
 
   it("création d'un document : projet explicite ou défaut ; filtre de liste", async () => {
-    await listProjects(alice); // garantit le projet par défaut
     const alpha = await createProject(alice, "Alpha");
 
     // Projet explicite.
@@ -148,19 +151,19 @@ describe("couche projets", () => {
     expect(inAlpha.statusCode).toBe(201);
     expect((inAlpha.json() as { projectId: string }).projectId).toBe(alpha);
 
-    // Sans projectId → projet par défaut (« Mes documents », le plus ancien).
+    // Sans projectId → projet par défaut : le PLUS ANCIEN (Alpha ici).
+    // « Mes documents » n'est créé que si l'utilisateur n'a AUCUN projet
+    // (cas du compte neuf, couvert plus haut).
     const defaultDoc = await apiCall(app, "POST", "/api/documents", {
       session: alice,
       body: { title: "Par défaut" },
     });
     expect(defaultDoc.statusCode).toBe(201);
-    const projects = await listProjects(alice);
-    const mesDocs = projects.find((p) => p.name === "Mes documents")!;
-    expect((defaultDoc.json() as { projectId: string }).projectId).toBe(mesDocs.id);
+    expect((defaultDoc.json() as { projectId: string }).projectId).toBe(alpha);
 
     // Projet d'autrui → 404 (pas de rattachement possible hors compte).
     const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
-    await listProjects(bob);
+    expect(await listProjects(bob)).toHaveLength(0);
     const foreign = await apiCall(app, "POST", "/api/documents", {
       session: bob,
       body: { title: "Chez Alice ?", projectId: alpha },
@@ -170,13 +173,14 @@ describe("couche projets", () => {
     // Filtre ?projectId= : uniquement les documents du projet.
     const filtered = await apiCall(app, "GET", `/api/documents?projectId=${alpha}`, { session: alice });
     expect(filtered.statusCode).toBe(200);
-    expect(filtered.json().items).toHaveLength(1);
-    expect(filtered.json().items[0].title).toBe("Dans Alpha");
+    expect(filtered.json().items).toHaveLength(2);
+    expect(filtered.json().items.map((i: { title: string }) => i.title).sort()).toEqual(
+      ["Dans Alpha", "Par défaut"],
+    );
 
     // Comptes de documents par projet (GET /api/projects).
     const counts = new Map((await listProjects(alice)).map((p) => [p.id, p.documentCount]));
-    expect(counts.get(alpha)).toBe(1);
-    expect(counts.get(mesDocs.id)).toBe(1);
+    expect(counts.get(alpha)).toBe(2);
   });
 
   it("déplacement d'un document (PATCH projectId)", async () => {
@@ -216,10 +220,10 @@ describe("couche projets", () => {
 
     // Projet d'autrui → 404 ; corps vide → 400.
     const bob = await registerSession(app, "bob@test.local", "bob-password-12", "Bob");
-    const bobsItems = await listProjects(bob);
+    const bobProject = await createProject(bob, "Chez Bob");
     const foreignMove = await apiCall(app, "PATCH", `/api/documents/${id}`, {
       session: alice,
-      body: { projectId: bobsItems[0]!.id },
+      body: { projectId: bobProject },
     });
     expect(foreignMove.statusCode).toBe(404);
     const emptyPatch = await apiCall(app, "PATCH", `/api/documents/${id}`, {
@@ -232,6 +236,13 @@ describe("couche projets", () => {
   /* ------------------------------------------------- suppression projet */
 
   it("suppression d'un projet : cascade — documents, assets et partages supprimés", async () => {
+    // « Mes documents » à la demande (document sans projectId) : le compte
+    // démarre à vide, le projet par défaut n'est pas pré-créé.
+    const defaultDoc = await apiCall(app, "POST", "/api/documents", {
+      session: alice,
+      body: { title: "Doc par défaut" },
+    });
+    expect(defaultDoc.statusCode).toBe(201);
     const mesDocs = (await listProjects(alice))[0]!; // le plus ancien
     const alpha = await createProject(alice, "Alpha");
     const beta = await createProject(alice, "Beta");
@@ -311,16 +322,15 @@ describe("couche projets", () => {
     const betaAfter = remaining.find((p) => p.id === beta)!;
     expect(betaAfter.documentCount).toBe(1);
 
-    // Suppression des DEUX derniers projets → plus aucun projet ; le prochain
-    // GET recrée « Mes documents » à la demande (ensureDefaultProject).
+    // Suppression des DEUX derniers projets → plus aucun projet ; le GET
+    // suivant renvoie une liste vide (le recréât « à la demande » n'a lieu
+    // que via la création d'un document sans projectId).
     await apiCall(app, "DELETE", `/api/projects/${mesDocs.id}`, { session: alice });
     const lastDeleted = await apiCall(app, "DELETE", `/api/projects/${beta}`, { session: alice });
     expect(lastDeleted.statusCode).toBe(204);
 
     const afterAll = await listProjects(alice);
-    expect(afterAll).toHaveLength(1);
-    expect(afterAll[0]!.name).toBe("Mes documents");
-    expect(afterAll[0]!.documentCount).toBe(0);
+    expect(afterAll).toHaveLength(0);
 
     // Suppression d'un projet déjà supprimé → 404.
     const twice = await apiCall(app, "DELETE", `/api/projects/${alpha}`, { session: alice });

@@ -15,7 +15,8 @@ test('captures : dashboard + page document en thème sombre', async ({ browser }
   const page = await context.newPage();
   const stamp = Date.now().toString(36);
 
-  // a) Inscription → « Mes Projets », puis bascule en thème sombre.
+  // a) Inscription → « Mes Projets » vide (compte neuf), création du premier
+  //    projet, puis bascule en thème sombre.
   await page.goto('/register');
   await page.fill('#register-pseudo', `Capture Theme ${stamp}`);
   await page.fill('#register-email', `theme-${stamp}@example.test`);
@@ -24,6 +25,10 @@ test('captures : dashboard + page document en thème sombre', async ({ browser }
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
   await expect(page.getByRole('heading', { name: 'Mes Projets' })).toBeVisible();
+  await expect(page.getByTestId('projects-empty')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('projects-empty').getByRole('button', { name: 'Nouveau projet' }).click();
+  await page.fill('[data-testid="new-project-name"]', 'Mes documents');
+  await page.getByTestId('project-create-submit').click();
   await expect(page.getByTestId('project-list')).toContainText('Mes documents', { timeout: 30_000 });
   await page.getByTestId('theme-toggle').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');

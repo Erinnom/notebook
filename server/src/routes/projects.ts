@@ -23,7 +23,6 @@ import { parse } from "../lib/validate.js";
 import {
   createProject,
   deleteProject,
-  ensureDefaultProject,
   getProject,
   listProjects,
   renameProject,
@@ -49,9 +48,11 @@ export async function projectRoutes(app: FastifyInstance, deps: AppDeps): Promis
   /* ------------------------------------------------------------ list */
   app.get("/api/projects", { preHandler: sessionGuard(deps) }, async (request) => {
     const user = request.user!;
-    // Compte neuf : le projet par défaut « Mes documents » est créé à la
-    // demande (D16) — la liste n'est jamais vide pour un utilisateur.
-    await ensureDefaultProject(pool, user.userId);
+    /* Compte neuf : liste VIDÉE au démarrage (exigence utilisateur
+     * 2026-12-21) — aucun projet pré-créé ; le tableau de bord affiche
+     * l'état vide conçu. « Mes documents » n'est créé à la demande
+     * (ensureDefaultProject) que par la création d'un document sans
+     * projectId (routes/documents). */
     const projects = await listProjects(pool, user.userId);
     return {
       items: projects.map((project) => ({

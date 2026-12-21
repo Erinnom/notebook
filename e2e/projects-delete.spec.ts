@@ -36,8 +36,8 @@ test("suppression d'un projet : cascade sur ses documents", async ({ browser }) 
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
   }
 
-  // « Mes documents » + Projet A + Projet B.
-  await expect(page.locator('[data-testid="project-list"] li')).toHaveCount(3);
+  // Projet A + Projet B (compte neuf : aucun projet pré-créé).
+  await expect(page.locator('[data-testid="project-list"] li')).toHaveCount(2);
 
   // Suppression de Projet B : la confirmation annonce la perte.
   let dialogMessage = '';
@@ -56,7 +56,7 @@ test("suppression d'un projet : cascade sur ses documents", async ({ browser }) 
   expect(dialogMessage).toContain('supprimés définitivement');
 
   // Projet A intact : toujours dans la liste, son document s'ouvre toujours.
-  await expect(page.locator('[data-testid="project-list"] li')).toHaveCount(2);
+  await expect(page.locator('[data-testid="project-list"] li')).toHaveCount(1);
   await page.locator('[data-testid="project-list"] a', { hasText: 'Projet A' }).click();
   await expect(page).toHaveURL(/\/doc\/[0-9a-f-]{36}$/, { timeout: 30_000 });
 

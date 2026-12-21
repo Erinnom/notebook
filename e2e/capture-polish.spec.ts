@@ -5,9 +5,9 @@
  *     seuil de 300 ms) ;
  *  2. toast de succès après création d'un projet ;
  *  3. micro-soulèvement au survol d'une ligne de projet ;
- *  4. état vide conçu — le server recrée « Mes documents » sur un GET vide
- *     (point d'attribution, décision D16) : la réponse est mockée pour
- *     capturer l'état réellement défensif.
+ *  4. état vide conçu — l'état initial réel d'un compte neuf (exigence
+ *     2026-12-21 : aucun projet pré-créé) ; ici capturé via une réponse
+ *     mockée vide après suppression des projets.
  *
  * Lancement :
  *   PUBLIC_URL=http://localhost:18080 npx playwright test capture-polish.spec.ts
@@ -20,13 +20,18 @@ test('captures : squelette, toast de succès, survol, état vide', async ({ brow
   const page = await context.newPage();
   const stamp = Date.now().toString(36);
 
-  // a) Inscription → « Mes Projets » (projet par défaut créé à la demande).
+  // a) Inscription → « Mes Projets » vide (compte neuf), puis création du
+  //    premier projet « Mes documents » pour la suite des captures.
   await page.goto('/register');
   await page.fill('#register-pseudo', `Capture Polish ${stamp}`);
   await page.fill('#register-email', `polish-${stamp}@example.test`);
   await page.fill('#register-password', 'capture-polish-123');
   await page.getByRole('button', { name: 'Créer le compte' }).click();
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
+  await expect(page.getByTestId('projects-empty')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('projects-empty').getByRole('button', { name: 'Nouveau projet' }).click();
+  await page.fill('[data-testid="new-project-name"]', 'Mes documents');
+  await page.getByTestId('project-create-submit').click();
   await expect(page.getByTestId('project-list')).toContainText('Mes documents', { timeout: 30_000 });
 
   // b) Squelette différé : GET /api/projects ralenti — au rechargement,
@@ -54,7 +59,7 @@ test('captures : squelette, toast de succès, survol, état vide', async ({ brow
   await page.locator('[data-testid="project-list"] li').first().hover();
   await page.screenshot({ path: 'test-results/polish-3-survol.png' });
 
-  // e) État vide : réponse mockée vide (le server recréerait « Mes documents »).
+  // e) État vide : réponse mockée vide (même état que le compte neuf).
   await page.route('**/api/projects', (route) =>
     route.fulfill({
       status: 200,

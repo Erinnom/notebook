@@ -9,9 +9,10 @@
  * cascade (documents, images, partages — décision utilisateur 2026-12-18,
  * openapi deleteProject).
  *
- * Le projet par défaut « Mes documents » est créé à la demande par le server
- * (premier GET /api/projects) : la liste n'est jamais vide pour un compte
- * authentifié.
+ * Compte neuf : la liste démarre VIDÉE (exigence utilisateur 2026-12-21) —
+ * aucun projet pré-créé, l'état vide conçu ci-dessous est l'écran d'accueil.
+ * « Mes documents » n'est créé à la demande que par la création d'un
+ * document sans projectId (routes/documents).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';

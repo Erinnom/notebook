@@ -1,8 +1,8 @@
 /**
  * Captures 1680×950 de la couche projets (décisions D16 + D17) :
- *  1. « Mes Projets » (/dashboard) — liste des projets (nom, compte de
- *     documents, date de modification) avec le projet par défaut « Mes
- *     documents » créé à la demande ;
+ *  1. « Mes Projets » (/dashboard) — état vide conçu pour un compte neuf
+ *     (exigence 2026-12-21 : aucun projet pré-créé), puis liste des projets
+ *     après création du premier ;
  *  2. clic sur le projet → REDIRECTION directe vers l'éditeur (D17 : plus
  *     d'étape « Mes documents » ; projet vide → « Sans titre » créé et ouvert) ;
  *  3. page invité du PROJET partagé — arborescence des documents (décision
@@ -19,8 +19,8 @@ test('captures : « Mes Projets » + éditeur direct + page invité projet', asy
   const page = await context.newPage();
   const stamp = Date.now().toString(36);
 
-  // a) Inscription → « Mes Projets » (projet par défaut « Mes documents »
-  //    créé à la demande par le server — premier GET /api/projects).
+  // a) Inscription → « Mes Projets » à VIDE (compte neuf : aucun projet
+  //    pré-créé — état vide conçu), puis création du premier projet.
   await page.goto('/register');
   await page.fill('#register-pseudo', `Capture Projets ${stamp}`);
   await page.fill('#register-email', `projets-${stamp}@example.test`);
@@ -29,6 +29,10 @@ test('captures : « Mes Projets » + éditeur direct + page invité projet', asy
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 30_000 });
 
   await expect(page.getByRole('heading', { name: 'Mes Projets' })).toBeVisible();
+  await expect(page.getByTestId('projects-empty')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('projects-empty').getByRole('button', { name: 'Nouveau projet' }).click();
+  await page.fill('[data-testid="new-project-name"]', 'Mes documents');
+  await page.getByTestId('project-create-submit').click();
   await expect(page.getByTestId('project-list')).toContainText('Mes documents', { timeout: 30_000 });
   await page.screenshot({ path: 'test-results/projects-1-mes-projets.png' });
 
