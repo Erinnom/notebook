@@ -1,22 +1,17 @@
 /**
  * Tests du pipeline de rendu (`useRender`) — timers fake, RenderApi stubbé.
  *
- * Couvre les contraintes du brief : debounce 250 ms (rapide) / 2 s (fidèle),
- * annulation du cycle précédent (AbortController), polling jusqu'à done,
- * dédup par sourceHash, propagation des échecs, plafond de polling.
+ * Couvre les contraintes du brief : debounce 250 ms (rapide), rendu fidèle
+ * MANUEL (bouton — exigence 2026-12-21), annulation du cycle précédent
+ * (AbortController), polling jusqu'à done, dédup par sourceHash,
+ * propagation des échecs, plafond de polling, obsolescence du PDF.
  */
 
 import { act, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RenderAccepted, RenderRequest, RenderStatus } from '../src/api/types';
-import {
-  FAITHFUL_DEBOUNCE_MS,
-  QUICK_DEBOUNCE_MS,
-  QUICK_POLL_MS,
-  useRender,
-  type RenderApi,
-} from '../src/preview/useRender';
+import { QUICK_DEBOUNCE_MS, QUICK_POLL_MS, useRender, type RenderApi } from '../src/preview/useRender';
 import { guardPreviewClick, QuickPreview, withCsp } from '../src/preview/QuickPreview';
 
 interface ApiStubs {
@@ -155,7 +150,7 @@ describe('useRender', () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it("aperçu fidèle : PDF seulement après 2 s d'inactivité, polling 1 s", async () => {
+  it("aperçu fidèle : rendu MANUEL — aucun PDF automatique, relance + obsolescence", async () => {
     const startedFormats: string[] = [];
     const { api, status } = makeApi({
       start: async (body: RenderRequest): Promise<RenderAccepted> => {
@@ -163,19 +158,42 @@ describe('useRender', () => {
         return { jobId: `job-${body.format}`, status: 'queued', reused: false };
       },
     });
-    const { result } = renderHook(
+    const { result, rerender } = renderHook(
       ({ markdown }) => useRender({ markdown, enabled: true, api }),
       { initialProps: { markdown: '# Document fidèle' } },
     );
-    await advance(FAITHFUL_DEBOUNCE_MS - 100); // t = 1900 ms
-    expect(startedFormats).toEqual(['html']); // le rapide tourne, pas le PDF
-    await advance(150); // t = 2050 ms → debounce 2 s écoulé
+
+    // Le rapide tourne ; le PDF ne se déclenche JAMAIS tout seul (plus de
+    // debounce 2 s — exigence utilisateur 2026-12-21).
+    await advance(QUICK_DEBOUNCE_MS + QUICK_POLL_MS + 3_000);
+    expect(startedFormats).toEqual(['html']);
+    expect(result.current.pdfUrl).toBe(null);
+    expect(result.current.pdfStale).toBe(false);
+
+    // Relance manuelle → compilation PDF (polling 1 s → done).
+    act(() => result.current.renderFaithful());
+    await advance(1_100);
     expect(startedFormats).toEqual(['html', 'pdf']);
-    await advance(1100); // polling PDF (1 s) → done
     const pdfPolls = status.mock.calls.filter((call) => call[0] === 'job-pdf');
     expect(pdfPolls.length).toBeGreaterThanOrEqual(1);
     expect(result.current.pdfPhase).toBe('done');
     expect(result.current.pdfUrl).toBe('/api/renders/job-pdf/result');
+    expect(result.current.pdfStale).toBe(false);
+
+    // Édition → le PDF affiché est signalé obsolète (reste affiché) ; le
+    // rapide se re-rend en arrière-plan (nouveau sourceHash, pas de dédup).
+    rerender({ markdown: '# Document fidèle bis' });
+    await advance(QUICK_DEBOUNCE_MS + QUICK_POLL_MS + 20);
+    expect(result.current.pdfStale).toBe(true);
+    expect(result.current.pdfUrl).toBe('/api/renders/job-pdf/result');
+    expect(startedFormats).toEqual(['html', 'pdf', 'html']);
+
+    // Relance manuelle → recompilation FORCÉE (pas de dédup sur hash connu)
+    // et l'obsolescence retombe.
+    act(() => result.current.renderFaithful());
+    await advance(1_100);
+    expect(startedFormats).toEqual(['html', 'pdf', 'html', 'pdf']);
+    expect(result.current.pdfStale).toBe(false);
   });
 
   it("propage l'échec de rendu (failed → phase error)", async () => {

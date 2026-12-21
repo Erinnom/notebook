@@ -5,7 +5,9 @@
  * Contraintes du brief :
  * - Aperçu rapide : debounce 250 ms, UNE requête à la fois, l'AbortController
  *   annule la requête/polling précédent dès que le markdown change.
- * - Aperçu fidèle (PDF) : seulement après 2 s d'inactivité d'édition.
+ * - Aperçu fidèle (PDF) : rendu MANUEL — bouton « Relancer le rendu PDF »
+ *   (exigence utilisateur 2026-12-21 : la compilation ne se relance plus
+ *   toute seule après 2 s d'inactivité ; l'UI signale l'obsolescence).
  * - Polling : `GET …/renders/{jobId}` — ~200 ms pour le rapide (cible < 300 ms
  *   globale), ~1 s pour le PDF (compilation LaTeX longue), avec plafond.
  * - Dédup par `sourceHash` : SHA-256 du markdown (crypto.subtle, repli FNV-1a
@@ -19,8 +21,6 @@ import type { RenderAccepted, RenderRequest, RenderStatus } from '../api/types';
 
 /** Debounce de l'aperçu rapide (brief : 250 ms). */
 export const QUICK_DEBOUNCE_MS = 250;
-/** Inactivité avant lancer le rendu PDF fidèle (brief : 2 s). */
-export const FAITHFUL_DEBOUNCE_MS = 2000;
 /** Intervalle de polling — rapide (D7 : "~1 s" est le plancher côté serveur ;
  *  le rapide vise la cible < 300 ms donc on police plus serré). */
 export const QUICK_POLL_MS = 200;
@@ -48,15 +48,24 @@ export interface RenderState {
   pdfUrl: string | null;
   pdfPhase: RenderPhase;
   pdfError: string | null;
+  /** Le markdown a changé depuis le dernier PDF réussi : l'affichage est
+   *  obsolète (signal à l'UI ; le rendu reste manuel). */
+  pdfStale: boolean;
+  /** Déclencheur manuel du rendu PDF fidèle (exigence 2026-12-21). */
+  renderFaithful: () => void;
 }
 
-const INITIAL_STATE: RenderState = {
+/** Instantané d'état (le déclencheur manuel est ajouté au retour du hook). */
+type RenderSnapshot = Omit<RenderState, 'renderFaithful'>;
+
+const INITIAL_STATE: RenderSnapshot = {
   quickHtml: null,
   quickPhase: 'idle',
   quickError: null,
   pdfUrl: null,
   pdfPhase: 'idle',
   pdfError: null,
+  pdfStale: false,
 };
 
 /** SHA-256 hex (crypto.subtle) avec repli FNV-1a 32 bits (jsdom sans subtle). */
@@ -116,7 +125,7 @@ export interface UseRenderOptions {
  */
 export function useRender(options: UseRenderOptions): RenderState {
   const { markdown, enabled, pseudo, api } = options;
-  const [state, setState] = useState<RenderState>(INITIAL_STATE);
+  const [state, setState] = useState<RenderSnapshot>(INITIAL_STATE);
 
   // Références stables pour les callbacks asynchrones. `markdownRef` évite une
   // closure obsolète dans `runPipeline` (mémoïsé avec deps []) : le body envoyé
@@ -145,6 +154,7 @@ export function useRender(options: UseRenderOptions): RenderState {
       kind: 'quick' | 'pdf',
       generation: number,
       controller: AbortController,
+      hash: string,
     ): Promise<void> => {
       const { signal } = controller;
       const format = kind === 'quick' ? 'html' : 'pdf';
@@ -199,7 +209,15 @@ export function useRender(options: UseRenderOptions): RenderState {
         } else {
           if (!status.resultUrl) throw new Error('Résultat sans URL');
           pdfHasResult.current = true;
-          setStatePatch({ pdfUrl: status.resultUrl, pdfPhase: 'done', pdfError: null });
+          // Le PDF rendu correspond à `hash` : dédup et obsolescence s'appuient
+          // dessus (un rendu ÉCHOUÉ ne met pas à jour cette référence).
+          pdfHash.current = hash;
+          setStatePatch({
+            pdfUrl: status.resultUrl,
+            pdfPhase: 'done',
+            pdfError: null,
+            pdfStale: false,
+          });
         }
       } catch (error) {
         if (isAbort(error)) return;
@@ -223,15 +241,15 @@ export function useRender(options: UseRenderOptions): RenderState {
         quickController.current = controller;
         const generation = ++quickGeneration.current;
         quickHash.current = hash;
-        void runPipeline(kind, generation, controller);
+        void runPipeline(kind, generation, controller, hash);
       } else {
-        if (hash === pdfHash.current && pdfHasResult.current) return;
+        /* Fidèle : PAS de dédup — « Relancer le rendu PDF » est une intention
+           explicite : on recompile même si le hash courant a déjà été rendu. */
         pdfController.current?.abort();
         const controller = new AbortController();
         pdfController.current = controller;
         const generation = ++pdfGeneration.current;
-        pdfHash.current = hash;
-        void runPipeline(kind, generation, controller);
+        void runPipeline(kind, generation, controller, hash);
       }
     },
     [runPipeline],
@@ -253,21 +271,26 @@ export function useRender(options: UseRenderOptions): RenderState {
     };
   }, [markdown, enabled, startKind]);
 
-  // Déclenchement fidèle : 2 s d'inactivité (le timer repart à chaque frappe).
+  /* Rendu fidèle MANUEL (exigence utilisateur 2026-12-21) : `renderFaithful`
+     lance/relance la compilation à la demande (bouton de l'UI). */
+  const renderFaithful = useCallback((): void => {
+    void sourceHash(markdownRef.current).then((hash) => startKind('pdf', hash));
+  }, [startKind]);
+
+  /* Obsolescence du PDF affiché : le markdown a changé depuis le dernier
+     rendu réussi → signal à l'UI (le PDF reste affiché, le bouton relance). */
   useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
-    const timer = setTimeout(() => {
+    void sourceHash(markdown).then((hash) => {
       if (cancelled) return;
-      void sourceHash(markdown).then((hash) => {
-        if (!cancelled) startKind('pdf', hash);
-      });
-    }, FAITHFUL_DEBOUNCE_MS);
+      const stale = pdfHasResult.current && hash !== pdfHash.current;
+      setState((previous) => (previous.pdfStale === stale ? previous : { ...previous, pdfStale: stale }));
+    });
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
-  }, [markdown, enabled, startKind]);
+  }, [markdown, enabled]);
 
   // Nettoyage : annule les cycles en vol au démontage.
   useEffect(
@@ -278,5 +301,5 @@ export function useRender(options: UseRenderOptions): RenderState {
     [],
   );
 
-  return state;
+  return { ...state, renderFaithful };
 }

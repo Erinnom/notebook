@@ -359,9 +359,9 @@ test.describe('parcours utilisateur complet', () => {
       { timeout: 30_000 },
     );
 
-    // Mesure « file → done » PDF via l'API : le markdown collé est identique à
-    // celui soumis par l'aperçu fidèle (dédup par hash → même jobId dans les
-    // deux cas), la mesure est donc celle de la compilation réelle.
+    // Mesure « file → done » PDF via l'API : la dédup serveur par hash peut
+    // renvoyer le même jobId que celui de l'aperçu fidèle, la mesure est donc
+    // celle de la compilation réelle.
     const probePdf = await page.request.get(`/api/documents/${docId}`);
     const csrfPdf = probePdf.headers()['x-csrf-token'];
     const apiPdf = await page.request.post(`/api/documents/${docId}/render`, {
@@ -410,8 +410,10 @@ test.describe('parcours utilisateur complet', () => {
     }
     expect(header.subarray(0, 5).toString()).toBe('%PDF-');
 
-    // Aperçu fidèle : rendu pdfjs-dist en canvas (pas d'iframe).
+    // Aperçu fidèle : rendu MANUEL (bouton « Relancer le rendu PDF » —
+    // exigence 2026-12-21), puis pdfjs-dist en canvas (pas d'iframe).
     await page.getByRole('button', { name: 'Aperçu fidèle' }).click();
+    await page.getByTestId('pdf-reload').click();
     const canvas = page.locator('canvas').first();
     await expect(canvas).toBeVisible({ timeout: 120_000 });
     const box = await canvas.boundingBox();

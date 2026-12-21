@@ -518,8 +518,10 @@ test.describe('fonctionnalités 2026-12 (frontmatter, thèmes PDF, images)', () 
     await page.waitForTimeout(500);
     await page.screenshot({ path: 'test-results/features-2026-12-document.png' });
 
-    // Aperçu fidèle : canvas pdfjs du PDF courant (thème sobre).
+    // Aperçu fidèle : canvas pdfjs du PDF courant (thème sobre). Le rendu
+    // étant MANUEL (exigence 2026-12-21), on déclenche le bouton.
     await page.getByRole('button', { name: 'Aperçu fidèle' }).click();
+    await page.getByTestId('pdf-reload').click();
     const canvas = page.locator('canvas').first();
     await expect(canvas).toBeVisible({ timeout: 60_000 });
     await page.waitForTimeout(750); // rendu des pages terminé

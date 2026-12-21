@@ -471,6 +471,27 @@ export function DocPage() {
                 Aperçu fidèle
               </button>
             </div>
+            {/* Rendu PDF MANUEL (exigence utilisateur 2026-12-21) : la
+                compilation ne se relance plus seule après inactivité ; ce
+                bouton est le seul déclencheur, et le texte discret signale
+                l'obsolescence du PDF affiché. */}
+            {previewTab === 'faithful' ? (
+              <div className="nb-row" style={{ alignItems: 'center', gap: '0.5rem' }}>
+                {render.pdfStale ? (
+                  <span className="nb-muted" data-testid="pdf-stale-hint">
+                    contenu modifié depuis le dernier rendu
+                  </span>
+                ) : null}
+                <Button
+                  small
+                  onClick={render.renderFaithful}
+                  disabled={render.pdfPhase === 'pending'}
+                  data-testid="pdf-reload"
+                >
+                  Relancer le rendu PDF
+                </Button>
+              </div>
+            ) : null}
           </div>
           {previewTab === 'quick' ? (
             <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />

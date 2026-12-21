@@ -122,7 +122,9 @@ export function FaithfulPreview({ pdfUrl, phase, error }: FaithfulPreviewProps) 
         </p>
       ) : null}
       {!pdfUrl && !shownError && phase !== 'pending' ? (
-        <p className="preview-empty">L'aperçu fidèle compile après 2 secondes d'inactivité.</p>
+        <p className="preview-empty">
+          L'aperçu fidèle se compile à la demande — utilisez « Relancer le rendu PDF ».
+        </p>
       ) : null}
       {pageCount > 0 ? (
         <p className="nb-muted" style={{ padding: '0.4rem 0.75rem 0' }}>

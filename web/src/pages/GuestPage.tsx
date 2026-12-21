@@ -385,6 +385,24 @@ export function GuestPage() {
                     Aperçu fidèle
                   </button>
                 </div>
+                {/* Rendu PDF manuel — idem DocPage (exigence 2026-12-21). */}
+                {previewTab === 'faithful' ? (
+                  <div className="nb-row" style={{ alignItems: 'center', gap: '0.5rem' }}>
+                    {render.pdfStale ? (
+                      <span className="nb-muted" data-testid="pdf-stale-hint">
+                        contenu modifié depuis le dernier rendu
+                      </span>
+                    ) : null}
+                    <Button
+                      small
+                      onClick={render.renderFaithful}
+                      disabled={render.pdfPhase === 'pending'}
+                      data-testid="pdf-reload"
+                    >
+                      Relancer le rendu PDF
+                    </Button>
+                  </div>
+                ) : null}
               </div>
               {previewTab === 'quick' ? (
                 <QuickPreview html={render.quickHtml} phase={render.quickPhase} error={render.quickError} />
