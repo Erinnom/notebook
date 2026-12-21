@@ -1009,6 +1009,16 @@ textarea,
   outline: none;
 }
 
+/* Ligne vide : un caractère d'espacement sans largeur (ZWSP) en pseudo-
+   élément pour que le curseur — dont CodeMirror dérive la hauteur des
+   métriques du CARACTÈRE sous le point — mesure la même boîte que sur une
+   ligne de texte, tous moteurs de rendu confondus (bug utilisateur
+   2026-12-21 : « curseur surdimensionné sur les lignes vides »). Pur CSS :
+   le ZWSP n'entre pas dans le document Y.Text. */
+.nb-editor-host .cm-line:empty::after {
+  content: "\200b";
+}
+
 /* Curseurs distants (décorations awareness — voir editor/cursors.ts) */
 .nb-cursor {
   position: relative;

@@ -85,6 +85,13 @@ const lightEditorTheme = EditorView.theme({
     borderRight: 'none',
     color: 'var(--nb-text-muted)',
     fontSize: '0.72rem',
+    /* Alignement numéros/texte (bug utilisateur 2026-12-21) : le gutter
+       porte SA PROPRE hauteur de ligne (celle de sa police réduite), alors
+       que le contenu hérite de 1.7 — chaque numéro se retrouvait ~5 px au-
+       dessus du centre de sa ligne. On impose ici la MÊME boîte de ligne que
+       `.cm-content` (1.7 × 1rem), calculée en absolute pour ne pas dépendre
+       de la police réduite du gutter. */
+    lineHeight: 'calc(1.7 * 1rem)',
   },
   '&.cm-focused': {
     outline: 'none',
@@ -225,6 +232,10 @@ const darkEditorTheme = EditorView.theme({
     borderRight: '1px solid var(--nb-vim-gutter-border)',
     color: VIM_MUTED,
     fontSize: '0.75rem',
+    /* Idem thème clair : la boîte de ligne du gutter doit valoir celle du
+       contenu (1.55 × 1rem) pour que les numéros restent centrés sur leur
+       ligne (bug utilisateur 2026-12-21). */
+    lineHeight: 'calc(1.55 * 1rem)',
   },
   '&.cm-focused': {
     outline: 'none',
