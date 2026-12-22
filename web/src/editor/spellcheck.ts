@@ -4,11 +4,17 @@
  * ici on les mappe vers des `Diagnostic` CodeMirror : squiggles + tooltips
  * + actions de remplacement rapides (clic sur la suggestion → correction).
  *
+ * Exclusions (bug 2026-12-22, cf. D22) : les blocs de code, le code inline
+ * et les images ne sont PAS fournis à LanguageTool — vidés en espaces
+ * (sauts de ligne préservés) avant l'envoi, offsets inchangés.
+ *
  * Dégradation gracieuse : `available: false` (ou erreur réseau) → aucun
  * diagnostic, l'édition continue sans bruit.
  */
 
 import { linter, type Diagnostic } from '@codemirror/lint';
+import { syntaxTree } from '@codemirror/language';
+import type { EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { SpellcheckResponse } from '../api/types';
 
@@ -42,6 +48,65 @@ export function toDiagnostics(response: SpellcheckResponse): Diagnostic[] {
   }));
 }
 
+/** Syntaxes d'IMAGE : inline `![alt](src)`, référence `![alt][ref]` /
+ *  `![alt][]`, raccourci `![alt]`, HTML `<img …>`. Regex — lezer-markdown
+ *  ne possède pas de nœud Image. */
+const IMAGE_RE = /!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?|<img\b[^>]*>/gi;
+
+/** Nœuds lezer-markdown = « code » exclu de la vérification. */
+const CODE_NODES = new Set(['FencedCode', 'CodeBlock', 'InlineCode']);
+
+/**
+ * Retire du texte FOURNI À LANGUAGE TOOL les blocs de code (clôturés et
+ * indentés), le code inline et les images (bug 2026-12-22).
+ *
+ * Méthode : le VIDAGE — chaque caractère exclu devient un espace (les
+ * `\n` sont préservés pour que LT garde la structure paragraphique).
+ * Longueur et positions inchangées → les offsets des matches LT restent
+ * alignés sur les positions CM (UTF-16), `toDiagnostics` est inchangé,
+ * aucun remapping.
+ *
+ * Détection du code = ARBRE DE SYNTAXE lezer (déjà parseur de l'éditeur,
+ * `markdownExtensions()` toujours présent) : CommonMark exact — clôtures
+ * avec info, clôture plus longue que l'ouverture, blocs indentés en
+ * contexte (liste, paragraphe). Images = regex (pas de nœud Image).
+ * Les chevauchements (regex image à l'intérieur d'un bloc code) sont
+ * fusionnés avant le vidage.
+ */
+export function stripForSpellcheck(state: EditorState): string {
+  const text = state.doc.toString();
+  const ranges: Array<[number, number]> = [];
+  syntaxTree(state).iterate({
+    enter: (node) => {
+      if (CODE_NODES.has(node.name)) {
+        ranges.push([node.from, node.to]);
+        return false; // pas de descendants : le nœud couvre tout
+      }
+    },
+  });
+  for (const match of text.matchAll(IMAGE_RE)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  if (ranges.length === 0) return text;
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [from, to] of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  // split('') découpe en unités UTF-16 : chaque demi-surrogat devient un
+  // espace, la longueur est exactement préservée.
+  const chars = text.split('');
+  for (const [from, to] of merged) {
+    for (let i = from; i < to; i++) {
+      const c = chars[i];
+      if (c !== '\n' && c !== '\r') chars[i] = ' ';
+    }
+  }
+  return chars.join('');
+}
+
 /** Extension `linter` : vérification différée (750 ms après la dernière
  *  frappe — valeur par défaut de CM6, rappelée ici pour clarté), silence
  *  total en cas d'indisponibilité.
@@ -52,7 +117,8 @@ export function toDiagnostics(response: SpellcheckResponse): Diagnostic[] {
 export function spellcheckLinter(fetchSpellcheck: SpellcheckFetch) {
   let generation = 0;
   return linter(async (view: EditorView): Promise<Diagnostic[]> => {
-    const text = view.state.doc.toString();
+    // Code + images vidés : seul le texte prozaïque part à LT (D22).
+    const text = stripForSpellcheck(view.state);
     if (!text.trim()) return [];
     const mine = ++generation;
     try {

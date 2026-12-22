@@ -4,6 +4,12 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **LanguageTool : blocs de code et images non fournis** — décision D22 :
+  blocs de code (clôturés et indentés), code inline et images (inline,
+  référence, `<img>` HTML) sont vidés en espaces avant l'envoi au proxy
+  d'orthographe (sauts de ligne préservés, offsets inchangés — aucun
+  remapping des diagnostics). Plus de squiggles sur du code ; un document
+  entièrement composé de code ne déclenche plus d'appel.
 - **Rendu PDF : artefacts de numérotation corrigés** — décision D21 :
   « 1.31.45 tablenone » au-dessus des tableaux (rendu fidèle et PDF — un
   seul pipeline) : `safety.lua` ne scrubbe plus les commandes de

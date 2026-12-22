@@ -470,3 +470,30 @@ Décisions :
 - Vérifié : reproduction worker-image avant/après (`pdftotext` propre,
   numérotation activée toujours « 1 Document » / « 1.1 Section un »), suite
   worker 58/58.
+
+### D22 — Code et images exclus de LanguageTool (2026-12-22)
+
+Exigence utilisateur : « Ne pas fournir les blocs de code, les images à
+language tool ».
+
+- **Stratégie du vidage** (`web/src/editor/spellcheck.ts`,
+  `stripForSpellcheck`) : chaque caractère exclu devient un espace
+  (`\n` préservés pour la structure paragraphique). Longueur et positions
+  inchangées → les offsets des matches LT restent alignés sur les
+  positions CM6 (UTF-16) : `toDiagnostics` est inchangé, AUCUN remapping
+  (alternative écartée : remapper des offsets décalés — fragile, LT peut
+  matcher à cheval sur une région vidée).
+- **Code = arbre de syntaxe lezer** (le parseur markdown de l'éditeur est
+  toujours présent) : `FencedCode`, `CodeBlock`, `InlineCode` — CommonMark
+  exact (clôtures avec info, clôture plus longue que l'ouverture, blocs
+  indentés en contexte liste/paragraphe). Regex écartée : shebangs,
+  clôtures inégales, indentation en liste.
+- **Images = regex** (lezer-markdown n'a pas de nœud Image) : inline
+  `![alt](src)`, référence `![alt][ref]` / `![alt][]`, raccourci `![alt]`,
+  HTML `<img …>`. Les chevauchements (regex image DANS un bloc code) sont
+  fusionnés avant le vidage.
+- Document entièrement composé de code/images → chaîne vide → aucun appel
+  LT. Paires surrogates : `split('')` au niveau unité UTF-16, longueur
+  exactement préservée.
+- Le proxy server est transparent (il transfère le texte vidé tel quel) ;
+  les chemins utilisateur et invité partagent le même linter client.
