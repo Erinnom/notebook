@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.0 — 2026-12-22
 
 - **Instance auto-administrée : /launchpad, panneau admin, inscription** —
   décision D24 : au premier lancement (instance vide), `/launchpad` guide la

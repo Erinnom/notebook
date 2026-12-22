@@ -1,7 +1,7 @@
 {
   "name": "notebook",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Notebook Markdown collaboratif auto-hébergeable (monorepo npm workspaces)",
   "type": "module",
   "license": "MIT",

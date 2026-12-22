@@ -1,7 +1,7 @@
 {
   "name": "@notebook/worker",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Rendu — pipeline pandoc/Lua/XeLaTeX + worker BullMQ (RENDU). Phase 1 : prototype CLI + mesures (contracts/render-job.md).",
   "scripts": {
