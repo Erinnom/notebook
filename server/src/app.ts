@@ -30,6 +30,7 @@ import { projectRoutes } from "./routes/projects.js";
 import { renderRoutes } from "./routes/render.js";
 import { shareRoutes } from "./routes/shares.js";
 import { spellcheckRoutes } from "./routes/spellcheck.js";
+import { userRoutes } from "./routes/users.js";
 
 export interface BuildAppOptions {
   /** Racine de la SPA buildée (null/absente → pas de service statique). */
@@ -170,6 +171,7 @@ export async function buildApp(
   await authRoutes(app, deps);
   await oidcRoutes(app, deps);
   await adminRoutes(app, deps);
+  await userRoutes(app, deps);
   await projectRoutes(app, deps);
   await documentRoutes(app, deps);
   await shareRoutes(app, deps);

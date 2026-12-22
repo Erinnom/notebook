@@ -102,6 +102,32 @@ export async function deleteUser(pool: Pool, id: string): Promise<{ documentIds:
   }
 }
 
+export interface UserSearchHit {
+  id: string;
+  email: string;
+  pseudo: string;
+}
+
+/**
+ * Recherche d'utilisateurs par pseudo OU email (typeahead d'ajout de membre,
+ * décision utilisateur 2026-12-22). Longueurs minimum/gabarit contrôlés par
+ * la route ; joker `%`/`_`/`\` du motif échappés ; borné à `limit`, tri
+ * pseudo croissant (résultats stables). Seuls id/email/pseudo sont projetés —
+ * aucun autre champ (mot de passe, admin, dates) ne fuite.
+ */
+export async function searchUsers(pool: Pool, query: string, limit = 10): Promise<UserSearchHit[]> {
+  const pattern = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const { rows } = await pool.query<UserSearchHit>(
+    `SELECT id, email, pseudo
+       FROM users
+      WHERE pseudo ILIKE $1 OR email ILIKE $1
+      ORDER BY pseudo ASC, email ASC
+      LIMIT $2`,
+    [pattern, limit],
+  );
+  return rows;
+}
+
 /** (Ré)initialise le mot de passe local (panneau d'administration, D24). */
 export async function setUserPasswordHash(pool: Pool, id: string, passwordHash: string): Promise<boolean> {
   const { rowCount } = await pool.query(
