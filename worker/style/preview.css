@@ -617,7 +617,7 @@ hr {
  * bleu accent, texte muted).
  */
 body {
-  counter-reset: nbfig;
+  counter-reset: nbfig nbcode;
 }
 figure {
   margin: 1.2rem 0;
@@ -637,6 +637,20 @@ figcaption::before {
   content: "Figure " counter(nbfig) ". ";
   color: var(--nb-accent);
   font-weight: 700;
+}
+
+/* Légendes de BLOCS DE CODE (callouts.lua, attribut caption=) :
+ * figure native contenant du code → compteur et libellé « Listing N. ».
+ * Couvre les deux writer HTML : bloc avec langage (div.sourceCode)
+ * et bloc sans langage (pre direct).
+ */
+figure:has(> .sourceCode),
+figure:has(> pre) {
+  counter-increment: nbcode;
+}
+figure:has(> .sourceCode) figcaption::before,
+figure:has(> pre) figcaption::before {
+  content: "Listing " counter(nbcode) ". ";
 }
 
 /* ------------------------------------------------------------ maths ---

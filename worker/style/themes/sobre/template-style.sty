@@ -193,6 +193,16 @@
   left=8pt, right=6pt, top=4pt, bottom=4pt,
   before skip=8pt, after skip=10pt
 }
+% Bloc de code AVEC légende (callouts.lua, attribut caption=) : même
+% encadré + bandeau de titre numéroté « Listing N. … » (compteur tplcode).
+\newcounter{tplcode}
+\newtcolorbox{codeboxtitled}[1]{
+  enhanced, breakable, sharp corners,
+  boxrule=0.4pt, colframe=ink, colback=black!3,
+  left=8pt, right=6pt, top=4pt, bottom=4pt,
+  before skip=8pt, after skip=10pt,
+  title={#1}, colbacktitle=ink!8, fonttitle=\bfseries\small, coltitle=black
+}
 % Coloration monochrome (listings).
 \lstdefinestyle{tpl}{
   basicstyle=\ttfamily\small, breaklines=true, columns=fullflexible,

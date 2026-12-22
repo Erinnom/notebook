@@ -4,6 +4,12 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **Légendes pour les blocs de code** — décision D23 : l'attribut pandoc
+  `caption="…"` (```` ```{caption="Ma légende" .lang} ````) produit une
+  légende « Listing N. … » — bandeau titré numéroté du codebox en PDF
+  (compteur `tplcode`), `figure`/`figcaption` numérotée en HTML (CSS
+  `nbcode`). Repli tango figé dans les templates quand tous les blocs de
+  code sont légendés (sinon `highlighting-macros` vide → compilation KO).
 - **LanguageTool : blocs de code et images non fournis** — décision D22 :
   blocs de code (clôturés et indentés), code inline et images (inline,
   référence, `<img>` HTML) sont vidés en espaces avant l'envoi au proxy

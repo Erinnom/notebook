@@ -1,9 +1,14 @@
 -- ==========================================================
 -- PROVENANCE : https://github.com/Erinnom/pdf-template
 -- commit df035decfb95552b76037e394ca2c3df56ea6a28 (2026-12-01)
--- filtre repris tel quel (sha256 : 6c094a3e…) ; il gère la syntaxe
--- native du template (::: note|tip|warning|important), les blocs
--- de code sans langage (codebox) et le style des tableaux.
+-- filtre repris tel QUEL sauf le handler CodeBlock (2026-12-22,
+-- bug « pas de caption pour les blocs de code ») : l'attribut
+-- `caption="…"` des blocs de code produit désormais une légende
+-- « Listing N. … » — titre du codebox en LaTeX (compteur tplcode,
+-- cf. template-style.sty), figure+figcaption en HTML (compteur CSS
+-- nbcode, cf. preview.css). Le reste est inchangé : syntaxe native
+-- du template (::: note|tip|warning|important), blocs de code sans
+-- langage (codebox) et style des tableaux.
 -- La syntaxe du contrat Notebook (.info/.warning/.danger/.tip) est
 -- traitée AVANT lui par admonition.lua (mêmes environnements).
 -- ==========================================================
@@ -15,6 +20,7 @@
 --       :::
 -- 2. Blocs de code sans langage : mis dans le même encadré que les autres
 -- 3. En-têtes de tableaux : mis en gras
+-- 4. Blocs de code avec attribut caption : légende « Listing N. … »
 
 local envs = {
   note      = { env = "calloutnote",      title = "Note" },
@@ -52,6 +58,37 @@ function Div(el)
 end
 
 function CodeBlock(el)
+  local cap = el.attributes.caption
+  if cap ~= nil and cap ~= "" then
+    -- Attribut `caption="…"` (syntaxe pandoc : attributs séparés par des
+    -- ESPACES, ex. {caption="Ma légende" .js}) : légende « Listing N. … ».
+    -- - LaTeX : bandeau titré du codeboxtitled (compteur tplcode,
+    --   template-style.sty). Un bloc AVEC langage est rendu par le writer
+    --   pandoc (Shaded+Highlighting) puis réinjecté en raw — les filtres
+    --   ont déjà tourné sur ce nœud, pandoc.write ne re-parse pas. Le
+    --   wrapper Shaded (redéfini en codebox par le template) est remplacé
+    --   par sa version titrée : pas de double encadré.
+    -- - HTML : figure native (figcaption ; compteur CSS nbcode,
+    --   preview.css).
+    if is_latex() then
+      local title = "Listing~\\stepcounter{tplcode}~\\thetplcode.~"
+        .. escape_latex(cap)
+      if #el.classes > 0 or el.attributes["custom-class"] ~= nil then
+        local rendered = pandoc.write(pandoc.Pandoc({ el }), "latex")
+        rendered = rendered:gsub("\\begin{Shaded}", function()
+          return "\\begin{codeboxtitled}[" .. title .. "]"
+        end)
+        rendered = rendered:gsub("\\end{Shaded}", "\\end{codeboxtitled}")
+        return pandoc.RawBlock("latex", rendered)
+      end
+      return pandoc.RawBlock("latex",
+        "\\begin{codeboxtitled}[" .. title .. "]\n"
+        .. "\\begin{Verbatim}[breaklines,fontsize=\\small]\n"
+        .. el.text .. "\n\\end{Verbatim}\n\\end{codeboxtitled}")
+    end
+    return pandoc.Figure({ el },
+      pandoc.Caption(pandoc.Plain({ pandoc.Str(cap) })))
+  end
   if not is_latex() then return nil end
   if #el.classes == 0 then
     return pandoc.RawBlock("latex",

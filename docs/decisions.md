@@ -497,3 +497,37 @@ language tool ».
   exactement préservée.
 - Le proxy server est transparent (il transfère le texte vidé tel quel) ;
   les chemins utilisateur et invité partagent le même linter client.
+
+### D23 — Légendes pour les blocs de code (2026-12-22)
+
+Exigence utilisateur : « Pas de caption disponible pour les blocs de
+code ». Syntaxe retenue : l'attribut pandoc natif
+```` ```{caption="Ma légende" .lang} ```` (attributs séparés par des
+ESPACES — la virgule n'existe pas dans la syntaxe d'attributs pandoc).
+
+- **LaTeX** : bandeau titré « Listing N. … » via un nouvel environnement
+  `codeboxtitled` (tcolorbox, compteur `tplcode`, `template-style.sty`
+  des deux thèmes). Blocs SANS langage : raw `codeboxtitled` + Verbatim
+  (chemin callouts.lua existant). Blocs AVEC langage : le nœud est rendu
+  par le writer pandoc (`pandoc.write` sur le nœud seul — pas de
+  re-parsing, les filtres ont déjà tourné), puis le wrapper `Shaded`
+  (redéfini en `codebox` par le template) est remplacé par
+  `codeboxtitled[titre]` : pas de double encadré.
+- **HTML** : `pandoc.Figure(blocks, caption)` — writer natif
+  `figure`/`figcaption` ; `preview.css` ajoute un compteur `nbcode` et
+  le libellé « Listing N. » (`figure:has(> .sourceCode)` et
+  `figure:has(> pre)` couvrent les deux formes du writer).
+- **Piège de template découvert** : pandoc ne remplit
+  `highlighting-macros` que s'il reste des `CodeBlock` dans l'AST. Quand
+  TOUS les blocs de code d'un document portent une caption (convertis en
+  raw par callouts.lua), la variable est vide → `\KeywordTok` & co et
+  l'environnement `Highlighting` indéfinis (compilation KO). Correctif :
+  branch `$else$` dans les deux `template.latex` avec le jeu tango figé
+  (worker épinglé sur `--highlight-style=tango`), et
+  `\DefineVerbatimEnvironment{Highlighting}` + `\renewenvironment{Shaded}`
+  sortent du `$if$` (toujours définis, sans effet de bord).
+- `pandoc.Figure` : signature vérifiée empiriquement =
+  `Figure(blocks, caption)` (PAS `Figure(caption, blocks)`).
+- Tests e2e : nouveau bloc « légendes de blocs de code » (PDF + HTML,
+  cas limite tout-légendé = repli tango) ; fixture `reference.md` :
+  bloc lua légendé (couvre le chemin mixte où la variable est remplie).

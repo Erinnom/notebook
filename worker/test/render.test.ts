@@ -540,6 +540,82 @@ e2e("décoration HTML de l'aperçu rapide", () => {
   }, 60_000);
 });
 
+e2e("légendes de blocs de code (attribut caption)", () => {
+  // Document dont TOUT le code porte un caption : c'est le cas limite où
+  // pandoc ne remplit pas highlighting-macros (aucun CodeBlock subsistant
+  // après callouts.lua) — le repli tango du template prend le relais.
+  const captionedMd = [
+    "# Doc légendé",
+    "",
+    '```{caption="Première légende" .js}',
+    "const x = 1;",
+    "```",
+    "",
+    "```",
+    "brut sans légende",
+    "```",
+    "",
+    '```{caption="Seconde légende" .lua}',
+    "local y = 2",
+    "```",
+    "",
+  ].join("\n");
+
+  let tex = "";
+  let pdfPath = "";
+  let html = "";
+
+  beforeAll(async () => {
+    const { env, dir } = testEnv("caption-e2e");
+    const engine = await detectEngine(env);
+    const pdfJob = makeJob("pdf", captionedMd);
+    const pdfRes = await renderJob(pdfJob, { env, engine, keepTmp: true });
+    expect(pdfRes.status).toBe("done");
+    expect(validateRenderResult(pdfRes).ok).toBe(true);
+    pdfPath = path.join(dir, "results", pdfRes.resultPath!);
+    tex = await fsp.readFile(path.join(env.tmpDir, pdfJob.jobId, "output.tex"), "utf8");
+    const htmlJob = makeJob("html", captionedMd);
+    const htmlRes = await renderJob(htmlJob, { env });
+    expect(htmlRes.status).toBe("done");
+    html = await fsp.readFile(path.join(env.resultsDir, htmlRes.resultPath!), "utf8");
+  }, 120_000);
+
+  it("PDF : codebox titré « Listing N. » par bloc légendé", () => {
+    expect(tex).toContain(
+      "\\begin{codeboxtitled}[Listing~\\stepcounter{tplcode}~\\thetplcode.~Première légende]",
+    );
+    expect(tex).toContain(
+      "\\begin{codeboxtitled}[Listing~\\stepcounter{tplcode}~\\thetplcode.~Seconde légende]",
+    );
+    // Bloc sans légende : codebox intact (non titré).
+    expect(tex).toContain("\\begin{codebox}\n\\begin{Verbatim}");
+    // Repli tango : aucun CodeBlock subsistant → variable vide → les
+    // macros de coloration viennent du $else$ du template.
+    expect(tex).toContain("\\newcommand{\\AlertTok}");
+    expect(tex).toContain("\\DefineVerbatimEnvironment{Highlighting}");
+  });
+
+  it("PDF : fichier valide", async () => {
+    const buf = await fsp.readFile(pdfPath);
+    expect(buf.subarray(0, 4).toString("latin1")).toBe("%PDF");
+  });
+
+  it("HTML : figure native + figcaption par bloc légendé", () => {
+    expect(html).toContain("<figcaption>Première légende</figcaption>");
+    expect(html).toContain("<figcaption>Seconde légende</figcaption>");
+    expect(html).toContain("<figure>");
+    // Bloc sans légende : pas de figure (pré brut).
+    expect(html).toContain("brut sans légende");
+    expect(html).not.toContain("<figcaption>brut sans légende</figcaption>");
+  });
+
+  it("CSS d'aperçu : compteur « Listing N. » pour les figures de code", () => {
+    const css = fs.readFileSync(path.join(workerRoot, "style", "preview.css"), "utf8");
+    expect(css).toContain("counter-reset: nbfig nbcode");
+    expect(css).toContain('content: "Listing " counter(nbcode)');
+  });
+});
+
 e2e("rendu PDF de reference.md", () => {
   let tex = "";
   let pdfPath = "";
@@ -608,6 +684,12 @@ e2e("rendu PDF de reference.md", () => {
     expect(tex).toContain("\\begin{calloutwarning}{Titre personnalisé}");
     // Bloc sans langage → encadré codebox (callouts.lua).
     expect(tex).toContain("\\begin{codebox}");
+    // Bloc avec attribut caption= → codebox titré « Listing N. »
+    // (callouts.lua ; le chemin mixte où highlighting-macros est
+    // rempli par les CodeBlocks non légendés restants).
+    expect(tex).toContain(
+      "\\begin{codeboxtitled}[Listing~\\stepcounter{tplcode}~\\thetplcode.~Salutation]",
+    );
     // Tableaux re-stylés par callouts.lua (en-tête coloré).
     expect(tex).toContain("\\cellcolor{accent}");
     expect(tex).toContain("demo-logo.png");
