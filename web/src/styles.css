@@ -135,6 +135,7 @@
   --z-modal: 41;
   --z-toast: 1000;
   --z-skip: 1200;
+  --z-dropdown: 30; /* listes de suggestions (UserPicker) — sous drawer/modal */
 
   /* ---- Polices (système, zéro requête réseau) ----------------------- */
   --nb-font:
@@ -1153,6 +1154,61 @@ textarea,
 .nb-badge--admin {
   border-color: var(--nb-accent);
   color: var(--nb-accent);
+}
+
+/* ------------------------------------------------- sélecteur d'utilisateur */
+/* Suggestions de l'ajout de membre (UserPicker — 2026-12-22) : liste
+   déroulante sous le champ, même canevas visuel que les menus existants. */
+
+.nb-picker-list {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--nb-surface);
+  border: 1px solid var(--nb-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.nb-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nb-picker-item .nb-muted {
+  font-size: var(--text-sm);
+}
+
+.nb-picker-item--active,
+.nb-picker-item:hover,
+.nb-picker-item:focus-visible {
+  background: var(--nb-accent);
+  color: var(--nb-on-accent, #fff);
+}
+
+.nb-picker-item--active .nb-muted,
+.nb-picker-item:hover .nb-muted,
+.nb-picker-item:focus-visible .nb-muted {
+  color: var(--nb-on-accent, #fff);
+  opacity: 0.85;
 }
 
 /* Liens de la topbar (lien « Administration » pour l'admin — D24). */

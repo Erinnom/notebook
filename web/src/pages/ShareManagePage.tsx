@@ -18,7 +18,9 @@ import { Link, useParams } from 'react-router';
 import { api } from '../api';
 import { errorMessage } from '../api/client';
 import type { MemberRole, ProjectDetail, ProjectMember, Share, ShareRole } from '../api/types';
+import { useAuth } from '../auth';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
+import { UserPicker } from '../components/UserPicker';
 import { useToasts, ToastStack } from '../components/Toast';
 import { roleLabel } from './ProjectsPage';
 
@@ -33,6 +35,7 @@ const MEMBER_ROLES: MemberRole[] = ['read', 'write', 'manage'];
 export function ShareManagePage() {
   const { id = '' } = useParams<{ id: string }>();
   const { toasts, push, dismiss } = useToasts();
+  const { user } = useAuth();
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [shares, setShares] = useState<Share[]>([]);
@@ -59,6 +62,12 @@ export function ShareManagePage() {
 
   const canManage = project !== null && (project.myRole === 'owner' || project.myRole === 'manage');
   const isOwner = project !== null && project.myRole === 'owner';
+
+  /** Ids masqués dans les suggestions : soi-même + membres actuels. */
+  const excludeMemberIds = [
+    ...(user ? [user.id] : []),
+    ...members.map((member) => member.userId),
+  ];
 
   const load = useCallback(async (): Promise<void> => {
     setLoadError(null);
@@ -125,6 +134,10 @@ export function ShareManagePage() {
 
   const handleAddMember = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
+    if (!newEmail.trim()) {
+      setMemberError("Saisissez l'email d'un compte inscrit.");
+      return;
+    }
     setMemberError(null);
     setAddingMember(true);
     try {
@@ -305,15 +318,15 @@ export function ShareManagePage() {
             >
               <ErrorNotice message={memberError} />
               <div className="nb-field" style={{ flex: 1 }}>
-                <label htmlFor="member-email">Ajouter un membre (email d'un compte inscrit)</label>
-                <input
+                <label htmlFor="member-email">
+                  Ajouter un membre (3 lettres suffisent pour la recherche)
+                </label>
+                <UserPicker
                   id="member-email"
-                  type="email"
-                  required
-                  placeholder="prenom.nom@exemple.fr"
                   value={newEmail}
-                  onChange={(event) => setNewEmail(event.target.value)}
-                  data-testid="member-email"
+                  onChange={setNewEmail}
+                  excludeIds={excludeMemberIds}
+                  ariaLabel="Email ou pseudo de l'utilisateur à ajouter"
                 />
               </div>
               <div className="nb-field">

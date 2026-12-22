@@ -35,6 +35,7 @@ import type {
   SpellcheckResponse,
   TransferResult,
   User,
+  UserSummary,
 } from './types';
 
 const enc = encodeURIComponent;
@@ -74,6 +75,14 @@ export const api = {
   /** Utilisateur courant (401 si non authentifié). */
   me(signal?: AbortSignal): Promise<User> {
     return apiRequest<User>('/api/auth/me', { signal });
+  },
+
+  /**
+   * Recherche d'utilisateurs par pseudo ou email (`q` ≥ 3 caractères,
+   * 10 max) — suggestions de l'ajout de membre (2026-12-22).
+   */
+  searchUsers(q: string, signal?: AbortSignal): Promise<{ items: UserSummary[] }> {
+    return apiRequest<{ items: UserSummary[] }>(`/api/users/search${query({ q })}`, { signal });
   },
 
   /* ------------------------------------------------- SSO OIDC (D25) */

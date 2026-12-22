@@ -27,6 +27,16 @@ export interface User {
   createdAt?: string;
 }
 
+/**
+ * Élément de `GET /api/users/search` (typeahead d'ajout de membre —
+ * décision utilisateur 2026-12-22) : seuls id/email/pseudo sont exposés.
+ */
+export interface UserSummary {
+  id: string;
+  email: string;
+  pseudo: string;
+}
+
 /** components/schemas/DocumentMeta */
 export interface DocumentMeta {
   id: string;
