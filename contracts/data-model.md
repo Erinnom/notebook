@@ -165,6 +165,54 @@ ALTER TABLE shares ALTER COLUMN project_id SET NOT NULL;
 CREATE INDEX IF NOT EXISTS shares_project_idx ON shares (project_id);
 DROP INDEX IF EXISTS shares_document_idx;
 ALTER TABLE shares DROP COLUMN IF EXISTS document_id;
+
+-- 004_project_cascade.sql ------------------------------------------------------
+-- La suppression d'un projet devient CASCade (décision utilisateur
+-- 2026-12-18) : la FK documents.project_id passe à ON DELETE CASCADE
+-- (filet pour une suppression SQL directe — l'application le fait
+-- explicitement, queries/projects.deleteProject).
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_project_id_fkey;
+ALTER TABLE documents
+  ADD CONSTRAINT documents_project_id_fkey
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE;
+
+-- 005_admin.sql ---------------------------------------------------------------
+-- Administration de l'instance (décision D24) + comptes SSO (décision D25).
+CREATE TABLE IF NOT EXISTS settings (
+  key        text PRIMARY KEY,
+  value      text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+
+-- Un compte créé par SSO n'a pas de mot de passe local (D25) :
+-- la connexion passe par l'IdP ; un admin peut en (ré)attribuer un.
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS user_identities (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  issuer     text NOT NULL,
+  subject    text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS user_identities_issuer_subject_key
+  ON user_identities (issuer, subject);
+CREATE INDEX IF NOT EXISTS user_identities_user_idx ON user_identities (user_id);
+
+-- 006_project_members.sql -----------------------------------------------------
+-- Partage de projets entre utilisateurs inscrits (décision D26).
+CREATE TABLE IF NOT EXISTS project_members (
+  project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role       text NOT NULL CHECK (role IN ('read', 'write', 'manage')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS project_members_user_idx ON project_members (user_id);
 ```
 
 ## 2. Règles d'usage
@@ -263,6 +311,56 @@ ALTER TABLE shares DROP COLUMN IF EXISTS document_id;
   recréé à la demande au prochain `GET /api/projects` (`ensureDefaultProject`).
 - Un projet d'un autre utilisateur est indistinguable d'un projet inexistant
   (404 — pas d'énumération possible).
+
+### 2.7 Administration, inscription et SSO (décisions D24/D25)
+
+- **Administrateur** : un utilisateur classique avec `users.is_admin = true` —
+  le **PREMIER compte créé** sur une instance vide (assistant `/launchpad`)
+  l'est automatiquement. L'admin gère les comptes (liste, mot de passe,
+  suppression en cascade) et la bascule d'inscription (`settings`).
+- **Inscription** : clé `settings.registration_enabled` (défaut `true`).
+  Fermée → 403 à `/api/auth/register`, **sauf instance vide** (la priorité
+  va à l'assistant : un lancement neuf est toujours ammorçable).
+- **Suppression de compte (admin)** : cascade SQL (projets possédés,
+  documents, assets, jobs, partages, adhésions `project_members`) + purge
+  best-effort des dossiers d'images. Garde applicative : soi-même → 409 ;
+  dernier administrateur → 409.
+- **Comptes SSO** : `password_hash` NULLABLE (migration 005). Une connexion
+  OIDC réussie **provisionne** le compte : identité `(issuer, subject)` déjà
+  connue → connexion ; email déjà connu → **rattachement** de l'identité au
+  compte existant (les deux connexions coexistent) ; sinon création (pseudo
+  dérivé du profil fourni par l'IdP). Un admin peut ensuite (ré)attribuer un
+  mot de passe local à un compte SSO.
+- **Le SSO se configure par variables d'environnement uniquement**
+  (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, …) — aucune
+  table ne le porte ; l'API n'en expose que l'état (`enabled`).
+
+### 2.8 Membres de projets (décision D26)
+
+- Un projet d'un utilisateur peut être partagé à d'autres **comptes inscrits**
+  (`project_members`, clé primaire `(project_id, user_id)`). L'adhésion ouvre
+  TOUS les documents du projet, présents et à venir — comme un lien de
+  partage, mais entre utilisateurs authentifiés.
+- **Rôles** : `read` / `write` / `manage` (CHECK en base). Le **propriétaire**
+  est un rôle implicite au-dessus (hiérarchie `owner > manage > write > read`,
+  `server/src/lib/guard.ts` ROLE_RANK) ; il ne figure jamais dans
+  `project_members`.
+- **Gestion** (ajouter, changer le rôle, retirer) : propriétaire ou membre
+  `manage`. **Suppression du projet** : propriétaire uniquement (un membre
+  `manage` qui tente la suppression obtient 403). **Transfert** : le
+  propriétaire cède à un membre ; l'ancien propriétaire devient membre
+  `manage`. **Quitter** : `DELETE …/members/me` (membre uniquement, 409
+  pour le propriétaire).
+- Ajout par **email** : compte inscrit requis (sinon 404 — pas
+  d'énumération), doublon/propriétaire → 409.
+- Confidentialité conservée (D16) : sans adhésion, projet et documents sont
+  indistingposables d'absents (404). La liste `GET /api/documents` inclut les
+  documents des projets où l'utilisateur est membre.
+- **Collaboration WS** : l'authentification Hocuspocus vérifie l'adhésion
+  AVANT le repli sur le lien de partage — rôle `read` → scope `readonly`,
+  `write`/`manage` → `read-write`, sans accès → fermeture 4403.
+- Cascades : suppression d'un projet → adhésions ; suppression d'un compte →
+  l'utilisateur quitte tous les projets où il était membre.
 
 ## 3. Volume et bornes (anti-abus)
 

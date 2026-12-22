@@ -531,3 +531,101 @@ ESPACES — la virgule n'existe pas dans la syntaxe d'attributs pandoc).
 - Tests e2e : nouveau bloc « légendes de blocs de code » (PDF + HTML,
   cas limite tout-légendé = repli tango) ; fixture `reference.md` :
   bloc lua légendé (couvre le chemin mixte où la variable est remplie).
+
+### D24 — Instance auto-administrée : /launchpad, admin, inscription (2026-12-22)
+
+Exigences utilisateur : « premier lancement : un assistant `/launchpad` pour
+créer l'unique administrateur (instance vide) ; ensuite plus jamais ; un
+administrateur est un utilisateur classique avec un panneau d'administration
+(gérer les comptes : supprimer, changer le mot de passe ; état du SSO) ;
+pouvoir désactiver l'inscription ».
+
+- **Premier compte = administrateur** : sur instance VIDE, le premier
+  `POST /api/auth/register` pose `is_admin = true` (migration 005). Pas de
+  compte « admin » séparé, pas de mot de passe d'amorçage : l'admin est un
+  utilisateur normal (mêmes droits sur ses documents).
+- **Assistant `/launchpad`** : route index du SPA → l'assistant consult
+  `GET /api/admin/status` (PUBLIC : `instanceEmpty`, `registrationEnabled`,
+  `oidcEnabled`, `isAdmin` si session). Instance vide → formulaire de
+  création du premier compte ; sinon redirection (/dashboard si session,
+  /login sinon). La page n'est donc qu'un carrefour après le premier
+  lancement — « ensuite plus jamais » tenus par l'état, pas par un drapeau.
+- **Inscription** : clé `settings.registration_enabled` (table `settings`
+  clé/valeur, défaut `true`), basculée par `PATCH /api/admin/settings`.
+  Fermée → 403 à l'inscription **sauf instance vide** (priorité à
+  l'assistant : un lancement neuf reste ammorçable même si la clé dit
+  « false »). Le front masque le lien « Créer un compte » le cas échéant.
+- **Panneau `/admin`** (isAdmin) : liste des comptes, (ré)initialisation de
+  mot de passe (`POST /api/admin/users/{id}/password` — fonctionne aussi
+  pour les comptes SSO), suppression (`DELETE /api/admin/users/{id}` —
+  cascade SQL + purge best-effort des dossiers d'images ; 409 soi-même et
+  dernier admin). Convention D16 : `/api/admin/*` renvoie 404/403 sans
+  énumération.
+- **Suppression de compte** : cascade (projets possédés, documents, assets,
+  jobs, partages, adhésions D26) ; l'utilisateur quitte les projets où il
+  était membre.
+
+### D25 — SSO OIDC maison (auth code + PKCE), configuré par env (2026-12-22)
+
+Exigences utilisateur : « OIDC SSO ; configuration par variables
+d'environnement uniquement ; une connexion réussie CRÉE le compte
+(auto-provisioning), ou RATTACHE l'identité si l'email correspond à un
+compte existant — les deux connexions coexistent ».
+
+- **Client OIDC écrit à la main** (`server/src/lib/oidc.ts`) : aucune
+  dépendance ajoutée (règle d'épinglage) — authorization code + **PKCE
+  S256**, découverte `/.well-known/openid-configuration` (cache 1 h),
+  JWKS (cache 10 min), vérification `id_token` **RS256 uniquement** via
+  `node:crypto` (iss/aud/exp/nonce), userinfo en repli si l'email manque.
+  Bibliothèque écartée : surface minimale suffisante + contrôle total.
+- **État du flux** : `state`, `nonce`, `verifier` et la cible `next` dans
+  un cookie httpOnly `nb_oidc` (10 min). Erreurs → redirections
+  `/login?error=oidc|state|noemail` (navigation navigateur, pas de JSON).
+  `next` interne uniquement (anti open-redirect).
+- **Configuration** : variables d'environnement
+  (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`,
+  `OIDC_SCOPES`, `OIDC_REDIRECT_URI` — défaut dérivé de l'origine publique) ;
+  le SSO est ACTIF dès que issuer + client_id sont renseignés. Aucune table,
+  aucune UI d'édition : le panneau admin n'affiche que l'état.
+- **Provisioning** : identité `(issuer, subject)` connue → connexion ;
+  email déjà connu → rattachement (`user_identities`) au compte existant ;
+  sinon création du compte SANS mot de passe local
+  (`password_hash NULL`, migration 005), pseudo dérivé du profil IdP.
+  Connexion par mot de passe refusée (401) sur les comptes purement SSO —
+  un admin peut leur en attribuer un.
+- **RS256 uniquement** : alg figée (pas d'alg confusion `none`/HS*, clé
+  asymétrique seule). JWKS mise en cache avec TTL, invalidation sur
+  `kid` inconnu.
+
+### D26 — Partage de projets entre utilisateurs inscrits (membres) (2026-12-22)
+
+Exigences utilisateur : « partager un projet avec d'autres utilisateurs
+inscrits ; rôles read / write / manage + transfert de propriété ; section
+« Partagés avec moi » au tableau de bord ; quitter un projet ».
+
+- **`project_members`** (migration 006) : PRIMARY KEY
+  `(project_id, user_id)`, rôle `CHECK IN ('read','write','manage')`. Le
+  propriétaire reste `projects.owner_id` — quatrième rôle IMPLICITE au-dess
+  de manage (ROLE_RANK côté app, `lib/guard.ts`) ; il ne figure jamais dans
+  la table. L'adhésion ouvre TOUS les documents du projet, présents et à
+  venir (comme un lien de partage, mais entre comptes).
+- **Accès** : `requireProjectAccess` / `requireProjectRole` appliqués aux
+  routes documents, assets, rendu et partages ; `GET /api/documents` inclut
+  les documents des projets où l'utilisateur est membre. Confidentialité
+  D16 conservée : sans accès, tout est 404.
+- **Gestion** : ajout par email (compte inscrit requis — sinon 404, pas
+  d'énumération), changement de rôle, retrait : propriétaire ou `manage`.
+  Renommage du projet : `manage`. **Suppression du projet : propriétaire
+  uniquement** (403 pour un `manage` — il gère, il ne détruit pas).
+- **Transfert** : `POST …/transfer` (propriétaire → membre) ; l'ancien
+  propriétaire devient membre `manage` (transaction : update owner +
+  upsert adhésion). **Quitter** : `DELETE …/members/me` (409 si
+  propriétaire).
+- **WS** : l'authentification Hocuspocus vérifie l'adhésion AVANT le repli
+  sur le lien de partage — `read` → scope `readonly`, `write`/`manage` →
+  `read-write`, sans accès → 4403.
+- **Front** : section « Partagés avec moi » au dashboard (propriétaire,
+  rôle, quitter) ; page `/share/:id` étendue : membres (ajout/rôle/retrait/
+  transfert) + quitter ; liens de partage inchangés (D17).
+- **Cascades** : projet supprimé → adhésions ; compte supprimé (admin) →
+  l'utilisateur quitte tous ses projets membres.

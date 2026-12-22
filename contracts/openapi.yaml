@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Notebook Markdown collaboratif — API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Contrat de l'API REST (Phase 0). Deux modes d'authentification :
     - **Utilisateur** : cookie de session `HttpOnly` (`nb_session`) + CSRF
@@ -36,6 +36,8 @@ tags:
   - name: render
   - name: guest
   - name: system
+  - name: admin
+  - name: projects
 
 paths:
   # ---------------------------------------------------------------- system
@@ -98,6 +100,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: >-
+            Inscription fermée par l'administrateur (décision D24) — SAUF si
+            l'instance est vide : le premier compte y est toujours créé (et
+            devient l'administrateur).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: Email déjà utilisé
           content:
@@ -156,6 +166,94 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  # ---------------------------------------------------------------- SSO OIDC (D25)
+  /api/auth/oidc/config:
+    get:
+      tags: [auth]
+      operationId: oidcConfig
+      summary: État du SSO (public)
+      description: >-
+        `enabled: true` lorsque le SSO est configuré par variables
+        d'environnement (OIDC_ISSUER_URL + OIDC_CLIENT_ID) — la page de
+        connexion affiche alors un bouton « Se connecter avec SSO ». La
+        configuration elle-même ne passe JAMAIS par l'API (décision
+        utilisateur 2026-12-22).
+      security: []
+      responses:
+        "200":
+          description: État du SSO
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: { type: boolean }
+
+  /api/auth/oidc/login:
+    get:
+      tags: [auth]
+      operationId: oidcLogin
+      summary: Démarrer le flux OIDC (redirection vers l'IdP)
+      description: >-
+        Authorization code + PKCE (S256). state/nonce/verifier et la cible
+        `next` sont placés dans un cookie httpOnly `nb_oidc` (10 min) ; la
+        réponse est une redirection 302 vers l'endpoint d'autorisation de
+        l'IdP. `next` doit être interne (`/...`, pas `//...`) — sinon
+        /dashboard.
+      security: []
+      parameters:
+        - name: next
+          in: query
+          required: false
+          schema: { type: string }
+          description: Cible interne après connexion (défaut /dashboard)
+      responses:
+        "302":
+          description: Redirection vers l'IdP (+ Set-Cookie nb_oidc)
+        "404":
+          description: SSO non configuré
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/auth/oidc/callback:
+    get:
+      tags: [auth]
+      operationId: oidcCallback
+      summary: Callback de l'IdP (échange du code, provisioning)
+      description: >-
+        Vérifie state (cookie), échange le code contre un id_token (RS256,
+        vérification iss/aud/exp/nonce), puis provisionne le compte :
+        identité connue → connexion ; email déjà connu → rattachement de
+        l'identité au compte existant ; sinon création du compte SANS mot de
+        passe local. Session posée, redirection 302 vers `next`. Toute erreur
+        redirige vers /login?error=oidc|state|noemail (navigation navigateur,
+        pas de JSON d'erreur).
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema: { type: string }
+        - name: state
+          in: query
+          required: false
+          schema: { type: string }
+        - name: error
+          in: query
+          required: false
+          schema: { type: string }
+          description: Erreur renvoyée par l'IdP (ex. access_denied)
+      responses:
+        "302":
+          description: Redirection vers `next` (connexion) ou /login?error=…
+        "404":
+          description: SSO non configuré
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   # ---------------------------------------------------------------- projets
   /api/projects:
     get:
@@ -206,9 +304,51 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/projects/shared:
+    get:
+      tags: [projects]
+      operationId: listSharedProjects
+      summary: "« Partagés avec moi » (décision D26)"
+      description: >-
+        Projets dont l'utilisateur est MEMBRE (adhésion à un projet d'un
+        autre utilisateur). Chaque élément porte le pseudo du propriétaire et
+        le rôle d'adhésion. Déclaré avant /api/projects/{id} côté router
+        (segment statique prioritaire).
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Liste des projets reçus
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SharedProjectSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/projects/{id}:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: Détail d'un projet accessible (propriétaire ou membre — D26)
+      description: >-
+        Renvoie le pseudo du propriétaire et le rôle de l'appelant
+        (`myRole` : owner | read | write | manage). 404 sans accès
+        (confidentialité D16 — indistinguable d'un projet inexistant).
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Projet accessible
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       tags: [projects]
       operationId: renameProject
@@ -241,21 +381,201 @@ paths:
     delete:
       tags: [projects]
       operationId: deleteProject
-      summary: Supprimer un projet (cascade : documents, images, partages)
+      summary: "Supprimer un projet (cascade : documents, images, partages)"
       description: >-
         La suppression d'un projet supprime son contenu EN CASCade
         (décision utilisateur 2026-12-18) : documents du projet (y compris
-        ceux à la corbeille), leurs assets et jobs de rendu, et les partages
-        du projet. Aucun document n'est réaffecté. Les dossiers d'images
-        UPLOADS_DIR des documents supprimés sont purgés.
+        ceux à la corbeille), leurs assets et jobs de rendu, les partages du
+        projet et les adhésions (D26). Aucun document n'est réaffecté. Les
+        dossiers d'images UPLOADS_DIR des documents supprimés sont purgés.
+        RÉSERVÉ au propriétaire : un membre « manage » qui tente la
+        suppression obtient 403 (il a accès au projet, son rôle manque).
       security: [{ sessionCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
-        "204": { description: Projet supprimé (documents et partages en cascade) }
+        "204": { description: Projet supprimé (documents, partages, adhésions en cascade) }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Membre du projet (seul le propriétaire peut supprimer)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: Projet introuvable (ou d'un autre utilisateur)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # --------------------------------------------- membres de projet (D26)
+  /api/projects/{id}/members:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [projects]
+      operationId: listMembers
+      summary: Liste des membres du projet (owner|manage)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Membres du projet
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProjectMember" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [projects]
+      operationId: addMember
+      summary: Ajouter un membre par email (owner|manage)
+      description: >-
+        L'email doit correspondre à un compte INSCRIT (sinon 404 — pas
+        d'énumération possible). Le propriétaire du projet ne peut pas être
+        ajouté (409) ; un doublon d'adhésion est un 409 (PRIMARY KEY).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                role: { type: string, enum: [read, write, manage] }
+      responses:
+        "201":
+          description: Membre ajouté
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Déjà membre (ou propriétaire du projet)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/projects/{id}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [projects]
+      operationId: setMemberRole
+      summary: Changer le rôle d'un membre (owner|manage)
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [read, write, manage] }
+      responses:
+        "200":
+          description: Membre mis à jour
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectMember" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [projects]
+      operationId: removeMember
+      summary: Retirer un membre (owner|manage)
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Membre retiré }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/projects/{id}/members/me:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    delete:
+      tags: [projects]
+      operationId: leaveProject
+      summary: Quitter le projet (membre uniquement — D26)
+      description: >-
+        Le propriétaire ne « quitte » pas son projet : cédez-le (transfert)
+        ou supprimez-le → 409. Segment statique « me » prioritaire sur
+        « {userId} » côté router.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Projet quitté }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Projet introuvable, ou l'appelant n'y est pas membre
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: L'appelant est le propriétaire du projet
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/projects/{id}/transfer:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [projects]
+      operationId: transferProject
+      summary: Céder la propriété à un membre (D26)
+      description: >-
+        Réservé au PROPRIÉTAIRE (403 sinon). Le destinataire doit être un
+        membre (404 sinon) ; céder à soi-même est un 409. Après transfert,
+        l'ancien propriétaire devient membre « manage ».
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Propriété transférée
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, ownerId]
+                properties:
+                  id: { type: string, format: uuid }
+                  ownerId: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: L'appelant est déjà propriétaire (ciblé lui-même)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -863,6 +1183,140 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "410": { $ref: "#/components/responses/Gone" }
 
+  # ------------------------------------------------- administration (D24)
+  /api/admin/status:
+    get:
+      tags: [admin]
+      operationId: adminStatus
+      summary: État de l'instance (PUBLIC)
+      description: >-
+        Consulté par l'assistant /launchpad et la page de connexion.
+        `instanceEmpty` : aucun compte (le PREMIER compte créé devient
+        l'administrateur). `registrationEnabled` : toujours `true` quand
+        l'instance est vide (priorité à l'assistant). `isAdmin` : renseigné
+        seulement si une session est présente (`null` sinon).
+      security: []
+      responses:
+        "200":
+          description: État de l'instance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminStatus" }
+
+  /api/admin/users:
+    get:
+      tags: [admin]
+      operationId: adminListUsers
+      summary: Liste des comptes (admin)
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: Comptes de l'instance
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/users/{id}/password:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [admin]
+      operationId: adminResetPassword
+      summary: (Ré)initialiser le mot de passe d'un compte (admin)
+      description: >-
+        Fonctionne aussi pour les comptes SSO sans mot de passe local
+        (migration 005 : password_hash nullable) — le compte obtient alors
+        les DEUX modes de connexion.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        "204": { description: Mot de passe mis à jour }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [admin]
+      operationId: adminDeleteUser
+      summary: Supprimer un compte (admin)
+      description: >-
+        Cascade : projets possédés, documents, assets, jobs de rendu,
+        partages, adhésions aux projets des autres (migration 006). Purge
+        best-effort des dossiers d'images. Garde server : se supprimer
+        soi-même → 409 ; supprimer le DERNIER administrateur → 409.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Compte supprimé (cascade) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Soi-même, ou dernier administrateur
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/admin/settings:
+    patch:
+      tags: [admin]
+      operationId: adminUpdateSettings
+      summary: Bascule de l'inscription (admin)
+      description: >-
+        Écrit la clé `registration_enabled` de la table `settings`
+        (migration 005). Inscription fermée → 403 à /api/auth/register,
+        SAUF si l'instance est vide (priorité à l'assistant /launchpad).
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registrationEnabled]
+              properties:
+                registrationEnabled: { type: boolean }
+      responses:
+        "200":
+          description: Réglage appliqué
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registrationEnabled]
+                properties:
+                  registrationEnabled: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
 components:
   parameters:
     DocId:
@@ -959,11 +1413,14 @@ components:
 
     User:
       type: object
-      required: [id, email, pseudo]
+      required: [id, email, pseudo, isAdmin]
       properties:
         id: { type: string, format: uuid }
         email: { type: string, format: email }
         pseudo: { type: string }
+        isAdmin:
+          type: boolean
+          description: Administrateur de l'instance (décision D24 — premier compte).
         createdAt: { type: string, format: date-time }
 
     DocumentMeta:
@@ -995,6 +1452,74 @@ components:
           type: integer
           description: Nombre de documents actifs (corbeille exclue) du projet
         updatedAt: { type: string, format: date-time }
+
+    ProjectDetail:
+      description: "Détail d'un projet ACCESSIBLE (propriétaire ou membre — D26) ; 404 sans accès."
+      type: object
+      required: [id, name, updatedAt, ownerPseudo, myRole]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        ownerPseudo: { type: string }
+        myRole:
+          type: string
+          enum: [owner, read, write, manage]
+          description: Rôle de l'appelant — `owner` est un rôle IMPLICITE au-dessus de `manage`.
+
+    SharedProjectSummary:
+      description: "Élément du listing `GET /api/projects/shared` (« Partagés avec moi », D26)."
+      type: object
+      required: [id, name, ownerPseudo, role, documentCount, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        ownerPseudo: { type: string }
+        role: { type: string, enum: [read, write, manage] }
+        documentCount: { type: integer }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectMember:
+      description: "Adhésion à un projet (décision D26)."
+      type: object
+      required: [userId, email, pseudo, role, createdAt]
+      properties:
+        userId: { type: string, format: uuid }
+        email: { type: string, format: email }
+        pseudo: { type: string }
+        role: { type: string, enum: [read, write, manage] }
+        createdAt: { type: string, format: date-time }
+
+    AdminStatus:
+      description: "État de l'instance (`GET /api/admin/status`, décision D24)."
+      type: object
+      required: [instanceEmpty, registrationEnabled, oidcEnabled, isAdmin]
+      properties:
+        instanceEmpty:
+          type: boolean
+          description: Aucun compte — le prochain compte créé sera l'administrateur.
+        registrationEnabled:
+          type: boolean
+          description: Toujours `true` quand l'instance est vide (assistant /launchpad).
+        oidcEnabled:
+          type: boolean
+          description: SSO configuré par variables d'environnement (lecture seule).
+        isAdmin:
+          type: boolean
+          nullable: true
+          description: Renseigné seulement si une session est présente.
+
+    AdminUser:
+      description: "Compte géré par l'administrateur (`GET /api/admin/users`)."
+      type: object
+      required: [id, email, pseudo, isAdmin, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        pseudo: { type: string }
+        isAdmin: { type: boolean }
+        createdAt: { type: string, format: date-time }
 
     Document:
       allOf:

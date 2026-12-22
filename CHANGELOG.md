@@ -4,6 +4,25 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **Instance auto-administrée : /launchpad, panneau admin, inscription** —
+  décision D24 : au premier lancement (instance vide), `/launchpad` guide la
+  création du premier compte qui devient ADMINISTRATEUR ; ensuite l'entrée
+  est un simple carrefour (dashboard ou connexion). Un panneau `/admin`
+  (lien dans la topbar) gère les comptes : liste, (ré)initialisation de mot
+  de passe, suppression en cascade. L'inscription est désactivable
+  (`PATCH /api/admin/settings`, table `settings`) — sauf instance vide.
+- **SSO OIDC (auth code + PKCE) configuré par variables d'environnement** —
+  décision D25 : client OIDC maison (node:crypto, RS256 uniquement), bloc
+  « Se connecter avec SSO » sur la page de connexion. Une connexion réussie
+  provisionne le compte (création, ou rattachement si l'email correspond à
+  un compte existant — les deux connexions coexistent). Configuration :
+  `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (voir
+  `.env.example`) ; l'API n'expose que l'état.
+- **Partage de projets entre utilisateurs inscrits (membres)** — décision
+  D26 : la page Partages gère les MEMBRES (ajout par email, rôles read /
+  write / manage, transfert de propriété au dashboard, bouton Quitter). Une
+  section « Partagés avec moi » s'affiche au tableau de bord. L'adhésion
+  ouvre tous les documents du projet, y compris en collaboration temps réel.
 - **Légendes pour les blocs de code** — décision D23 : l'attribut pandoc
   `caption="…"` (```` ```{caption="Ma légende" .lang} ````) produit une
   légende « Listing N. … » — bandeau titré numéroté du codebox en PDF
