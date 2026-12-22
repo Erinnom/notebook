@@ -24,6 +24,7 @@ export interface SessionContext {
   userId: string;
   email: string;
   pseudo: string;
+  isAdmin: boolean;
   expiresAt: Date;
 }
 
@@ -82,6 +83,7 @@ export async function authenticateFromToken(
     userId: session.user_id,
     email: session.email,
     pseudo: session.pseudo,
+    isAdmin: session.is_admin,
     expiresAt: session.expires_at,
   };
 }

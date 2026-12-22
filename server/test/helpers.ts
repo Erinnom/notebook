@@ -107,7 +107,7 @@ export async function stopTestEnv(env: TestEnv): Promise<void> {
 /** Vidage complet entre deux tests (tables du data-model). */
 export async function truncateAll(pool: Pool): Promise<void> {
   await pool.query(
-    "TRUNCATE TABLE render_jobs, assets, shares, sessions, documents, users CASCADE",
+    "TRUNCATE TABLE render_jobs, assets, shares, sessions, documents, users, project_members, user_identities, settings CASCADE",
   );
 }
 

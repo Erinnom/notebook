@@ -24,7 +24,7 @@ import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
-import { requireDocument, routeParams } from "../lib/guard.js";
+import { requireDocumentAccess, routeParams } from "../lib/guard.js";
 import { badRequest, conflict, forbidden, notFound, payloadTooLarge, unauthorized, unsupportedType } from "../lib/errors.js";
 import { detectImageMime } from "../lib/magic.js";
 import { sha256, tokenHash, uuid } from "../lib/ids.js";
@@ -40,7 +40,6 @@ import {
   type AssetRow,
 } from "../db/queries/assets.js";
 import { findActiveShareForTokenAndDocument, touchShareLastUsed } from "../db/queries/shares.js";
-import { getDocument } from "../db/queries/documents.js";
 import { authenticateFromCookie } from "../auth/sessions.js";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -82,15 +81,16 @@ async function sendAsset(deps: AppDeps, asset: AssetRow, reply: import("fastify"
 
 /**
  * Garde d'ÉCRITURE sur les images du document (téléversement, renommage,
- * suppression) : propriétaire (403 sinon, comme les PATCH/DELETE documents)
- * OU invité muni d'un jeton de partage ACTIF en rôle `write` portant sur le
- * PROJET du document (décision D17). 401 sans session ni jeton.
+ * suppression) : propriétaire OU membre du projet avec un rôle ≥ write (D26)
+ * — 403 sinon, comme les PATCH/DELETE documents — OU invité muni d'un jeton
+ * de partage ACTIF en rôle `write` portant sur le PROJET du document
+ * (décision D17). 401 sans session ni jeton.
  */
 async function requireAssetWrite(deps: AppDeps, request: FastifyRequest, documentId: string): Promise<void> {
   const { config, pool } = deps;
   const session = await authenticateFromCookie(pool, config, request);
   if (session) {
-    await requireDocument(deps, session.userId, documentId);
+    await requireDocumentAccess(deps, session.userId, documentId, { minRole: "write" });
     return;
   }
   const headerToken = request.headers["x-share-token"];
@@ -124,7 +124,7 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
     const documentId = routeParams<{ id: string }>(request).id;
     const session = await authenticateFromCookie(pool, config, request);
     if (session) {
-      await requireDocument(deps, session.userId, documentId, { notFoundIfForeign: true });
+      await requireDocumentAccess(deps, session.userId, documentId, { notFoundIfForeign: true });
     } else {
       const headerToken = request.headers["x-share-token"];
       const token = typeof headerToken === "string" ? headerToken : undefined;
@@ -265,11 +265,15 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       return sendAsset(deps, asset, reply);
     }
 
-    // Utilisateur : propriétaire du document (le contrat ne liste pas 401 ici).
+    // Utilisateur : propriétaire du document OU membre du projet (D26) —
+    // le contrat ne liste pas 401 ici ; sans accès, 403 comme avant.
     const session = await authenticateFromCookie(pool, config, request);
     if (!session) throw forbidden();
-    const doc = await getDocument(pool, asset.document_id);
-    if (!doc || doc.owner_id !== session.userId) throw forbidden();
+    try {
+      await requireDocumentAccess(deps, session.userId, asset.document_id);
+    } catch {
+      throw forbidden();
+    }
     return sendAsset(deps, asset, reply);
   });
 }

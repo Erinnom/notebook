@@ -7,7 +7,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
-import { requireDocument, requireUser, routeParams } from "../lib/guard.js";
+import { requireDocumentAccess, requireUser, routeParams } from "../lib/guard.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import { findRenderJobById } from "../db/queries/renderJobs.js";
@@ -50,7 +50,9 @@ export async function renderRoutes(app: FastifyInstance, deps: AppDeps): Promise
   /* --------------------------------------------------- lancer un rendu */
   app.post("/api/documents/:id/render", async (request, reply) => {
     const user = await requireUser(deps, request);
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id);
+    // Propriétaire OU membre du projet (tout rôle — comme un invité en
+    // lecture, décision D17/D26).
+    await requireDocumentAccess(deps, user.userId, routeParams<{ id: string }>(request).id);
     const body = parse(RenderBody, request.body ?? {});
     const result = await enqueueRender(deps, {
       documentId: routeParams<{ id: string }>(request).id,
@@ -68,7 +70,7 @@ export async function renderRoutes(app: FastifyInstance, deps: AppDeps): Promise
   /* ----------------------------------------------------- statut d'un job */
   app.get("/api/documents/:id/renders/:jobId", async (request) => {
     const user = await requireUser(deps, request);
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
+    await requireDocumentAccess(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
     const job = await findRenderJobById(pool, routeParams<{ jobId: string }>(request).jobId);
     // Job inconnu ou rattaché à un autre document → 404 (pas de fuite).
     if (!job || job.document_id !== routeParams<{ id: string }>(request).id) throw notFound("Tâche introuvable");
@@ -78,7 +80,7 @@ export async function renderRoutes(app: FastifyInstance, deps: AppDeps): Promise
   /* ------------------------------------------ résultat (route auxiliaire) */
   app.get("/api/documents/:id/renders/:jobId/result", async (request, reply) => {
     const user = await requireUser(deps, request);
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
+    await requireDocumentAccess(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
     const job = await findRenderJobById(pool, routeParams<{ jobId: string }>(request).jobId);
     if (!job || job.document_id !== routeParams<{ id: string }>(request).id) {
       throw notFound("Résultat introuvable");

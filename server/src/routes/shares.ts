@@ -3,6 +3,9 @@
  * createShare, revokeShare — décision D17 : le partage porte sur le PROJET,
  * tous ses documents y compris ceux créés ensuite).
  *
+ * D26 : la gestion des liens est réservée au propriétaire et aux membres
+ * « manage » du projet.
+ *
  * Le jeton en clair n'est retourné qu'à la création (D5 : en base, SHA-256).
  * La révocation publie sur Redis (`share:revoked:<shareId>`) pour la coupure
  * à chaud des connexions WS (protocole WS §5.2).
@@ -11,7 +14,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
-import { requireProject, requireUser, routeParams } from "../lib/guard.js";
+import { requireProjectRole, requireUser, routeParams } from "../lib/guard.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import { shareToken, tokenHash } from "../lib/ids.js";
@@ -47,9 +50,10 @@ export async function shareRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   const { config, pool, redis } = deps;
 
   /* ------------------------------------------------------- list shares */
+  // Liens de partage : propriétaire ou membre « manage » (D26).
   app.get("/api/projects/:id/shares", async (request) => {
     const user = await requireUser(deps, request);
-    await requireProject(deps, user.userId, routeParams<{ id: string }>(request).id);
+    await requireProjectRole(deps, user.userId, routeParams<{ id: string }>(request).id, "manage");
     const shares = await listShares(pool, routeParams<{ id: string }>(request).id);
     return shares.map(shareJson);
   });
@@ -58,7 +62,7 @@ export async function shareRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   app.post("/api/projects/:id/shares", async (request, reply) => {
     const user = await requireUser(deps, request);
     const projectId = routeParams<{ id: string }>(request).id;
-    await requireProject(deps, user.userId, projectId);
+    await requireProjectRole(deps, user.userId, projectId, "manage");
     const body = parse(CreateBody, request.body ?? {});
 
     const active = await countShares(pool, projectId);
@@ -88,7 +92,7 @@ export async function shareRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   app.delete("/api/projects/:id/shares/:shareId", async (request, reply) => {
     const user = await requireUser(deps, request);
     const projectId = routeParams<{ id: string }>(request).id;
-    await requireProject(deps, user.userId, projectId);
+    await requireProjectRole(deps, user.userId, projectId, "manage");
 
     // 404 si partage inconnu ou rattaché à un autre projet.
     const existing = await findShareById(pool, routeParams<{ shareId: string }>(request).shareId);

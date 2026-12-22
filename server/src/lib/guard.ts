@@ -1,5 +1,11 @@
 /**
  * guard.ts — gardes d'authentification/réutilisation pour les routes.
+ *
+ * D26 : les droits sur un projet suivent la hiérarchie
+ * owner > manage > write > read — le propriétaire est implicite
+ * (projects.owner_id), les membres sont additifs (project_members). Un projet
+ * sans accès est INDISTINGUABLE d'un projet inexistant (404 — confidentialité
+ * D16) ; un accès existant mais de rôle insuffisant est un 403.
  */
 
 import type { FastifyRequest } from "fastify";
@@ -10,6 +16,11 @@ import type { DocumentRow } from "../db/queries/documents.js";
 import { getDocument } from "../db/queries/documents.js";
 import type { ProjectRow } from "../db/queries/projects.js";
 import { getProject } from "../db/queries/projects.js";
+import type { MemberRole, ProjectRole } from "../db/queries/members.js";
+import { resolveProjectRole } from "../db/queries/members.js";
+
+/** Classement des rôles (plus haut = plus de droits). */
+const ROLE_RANK: Record<ProjectRole, number> = { owner: 3, manage: 2, write: 1, read: 0 };
 
 /**
  * Params de route typés : l'inférence générique de Fastify ne traverse pas
@@ -33,9 +44,17 @@ export function sessionPreHandler(deps: AppDeps) {
   };
 }
 
+/** Exige un administrateur (D24) ; 403 sinon. La session doit être préalable. */
+export function requireAdminGuard(deps: AppDeps) {
+  return async (request: FastifyRequest): Promise<void> => {
+    const session = await requireUser(deps, request);
+    if (!session.isAdmin) throw forbidden("Réservé à l'administrateur");
+  };
+}
+
 /**
  * Document accessible à l'utilisateur :
- * - `notFoundIfForeign = true` → 404 si non-propriétaire (GET, openapi) ;
+ * - `notFoundIfForeign = true` → 404 si ni possédé ni accessible (GET, openapi) ;
  * - sinon 403 (PATCH/DELETE/partages, openapi).
  */
 export async function requireDocument(
@@ -51,6 +70,68 @@ export async function requireDocument(
     throw forbidden();
   }
   return doc;
+}
+
+/**
+ * Accès DOCUMENT par adhésion au projet (D26) : propriétaire (accès total) ou
+ * membre du projet avec un rôle ≥ `minRole` (hiérarchie D26). Sans accès :
+ * 404 si `notFoundIfForeign`, sinon 403. Rôle insuffisant : 403.
+ */
+export async function requireDocumentAccess(
+  deps: AppDeps,
+  userId: string,
+  documentId: string,
+  opts: { minRole?: MemberRole; notFoundIfForeign?: boolean } = {},
+): Promise<DocumentRow & { share_count: number }> {
+  const doc = await getDocument(deps.pool, documentId);
+  if (!doc) throw notFound("Document introuvable");
+  if (doc.owner_id === userId) return doc;
+
+  if (doc.project_id) {
+    const role = await resolveProjectRole(deps.pool, userId, doc.project_id);
+    if (role) {
+      const min = opts.minRole ? ROLE_RANK[opts.minRole] : ROLE_RANK.read;
+      if (ROLE_RANK[role] >= min) return doc;
+      throw forbidden("Droits insuffisants sur le projet");
+    }
+  }
+  if (opts.notFoundIfForeign) throw notFound("Document introuvable");
+  throw forbidden();
+}
+
+/**
+ * Projet accessible avec un rôle ≥ `minRole` (D26) :
+ * 404 si le projet est absent OU inaccessible (confidentialité D16),
+ * 403 si l'accès existe mais que le rôle manque.
+ */
+export async function requireProjectRole(
+  deps: AppDeps,
+  userId: string,
+  projectId: string,
+  minRole: MemberRole,
+): Promise<ProjectRow> {
+  const project = await getProject(deps.pool, projectId);
+  if (!project) throw notFound("Projet introuvable");
+  const role = await resolveProjectRole(deps.pool, userId, projectId);
+  if (!role) throw notFound("Projet introuvable");
+  if (ROLE_RANK[role] < ROLE_RANK[minRole]) throw forbidden("Droits insuffisants sur le projet");
+  return project;
+}
+
+/**
+ * Projet accessible (tout rôle) — lecture seule (détail projet, D26).
+ * 404 si absent ou sans accès.
+ */
+export async function requireProjectAccess(
+  deps: AppDeps,
+  userId: string,
+  projectId: string,
+): Promise<ProjectRow> {
+  const project = await getProject(deps.pool, projectId);
+  if (!project) throw notFound("Projet introuvable");
+  const role = await resolveProjectRole(deps.pool, userId, projectId);
+  if (!role) throw notFound("Projet introuvable");
+  return project;
 }
 
 /**

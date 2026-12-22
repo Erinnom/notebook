@@ -9,7 +9,7 @@ import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
 import { z } from "zod";
 import type { AppDeps } from "../deps.js";
-import { requireDocument, requireUser, routeParams } from "../lib/guard.js";
+import { requireDocumentAccess, requireUser, requireProjectRole, routeParams } from "../lib/guard.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import {
@@ -20,7 +20,7 @@ import {
   softDeleteDocument,
   updateDocumentFields,
 } from "../db/queries/documents.js";
-import { ensureDefaultProject, getProject } from "../db/queries/projects.js";
+import { ensureDefaultProject } from "../db/queries/projects.js";
 import { findActivePdf, findLatestDonePdf } from "../db/queries/renderJobs.js";
 import { enqueueRender } from "../render/queue.js";
 import { readResultFile } from "../render/results.js";
@@ -114,15 +114,13 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
       throw conflict(`Limite de ${MAX_DOCUMENTS_PER_USER} documents atteinte`);
     }
 
-    // Projet obligatoire (D16) : explicite (propriété vérifiée) ou le projet
-    // par défaut de l'utilisateur (créé à la demande s'il n'en a aucun).
+    // Projet obligatoire (D16) : explicite — propriétaire OU membre avec un
+    // rôle ≥ write (D26) — ou le projet par défaut de l'utilisateur (créé à
+    // la demande s'il n'en a aucun).
     let projectId: string;
     if (body.projectId) {
-      const project = await getProject(pool, body.projectId);
-      if (!project || project.owner_id !== user.userId) {
-        throw notFound("Projet introuvable");
-      }
-      projectId = project.id;
+      await requireProjectRole(deps, user.userId, body.projectId, "write");
+      projectId = body.projectId;
     } else {
       projectId = (await ensureDefaultProject(pool, user.userId)).id;
     }
@@ -143,22 +141,23 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
   /* ------------------------------------------------------------ get */
   app.get("/api/documents/:id", { preHandler: requireUserGuard(deps) }, async (request) => {
     const user = request.user!;
-    const doc = await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
+    const doc = await requireDocumentAccess(deps, user.userId, routeParams<{ id: string }>(request).id, {
+      notFoundIfForeign: true,
+    });
     return documentJson(doc);
   });
 
   /* ---------------------------------------------------------- patch */
+  // Renommage ET/OU déplacement (D26) : propriétaire ou membre ≥ write.
   app.patch("/api/documents/:id", { preHandler: requireUserGuard(deps) }, async (request) => {
     const user = request.user!;
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id);
+    const id = routeParams<{ id: string }>(request).id;
+    await requireDocumentAccess(deps, user.userId, id, { minRole: "write" });
     const body = parse(PatchBody, request.body ?? {});
     if (body.projectId) {
-      const project = await getProject(pool, body.projectId);
-      if (!project || project.owner_id !== user.userId) {
-        throw notFound("Projet introuvable");
-      }
+      await requireProjectRole(deps, user.userId, body.projectId, "write");
     }
-    const doc = await updateDocumentFields(pool, routeParams<{ id: string }>(request).id, {
+    const doc = await updateDocumentFields(pool, id, {
       title: body.title,
       projectId: body.projectId,
     });
@@ -169,15 +168,18 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
   /* --------------------------------------------------------- delete */
   app.delete("/api/documents/:id", { preHandler: requireUserGuard(deps) }, async (request, reply) => {
     const user = request.user!;
-    await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id);
-    await softDeleteDocument(pool, routeParams<{ id: string }>(request).id);
+    const id = routeParams<{ id: string }>(request).id;
+    await requireDocumentAccess(deps, user.userId, id, { minRole: "write" });
+    await softDeleteDocument(pool, id);
     return reply.status(204).send();
   });
 
   /* ----------------------------------------------------- export.pdf */
   app.get("/api/documents/:id/export.pdf", { preHandler: requireUserGuard(deps) }, async (request, reply) => {
     const user = request.user!;
-    const doc = await requireDocument(deps, user.userId, routeParams<{ id: string }>(request).id, { notFoundIfForeign: true });
+    const doc = await requireDocumentAccess(deps, user.userId, routeParams<{ id: string }>(request).id, {
+      notFoundIfForeign: true,
+    });
 
     // 1. Dernier PDF terminé → on sert le fichier.
     const done = await findLatestDonePdf(pool, doc.id);

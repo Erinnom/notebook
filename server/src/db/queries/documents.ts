@@ -57,7 +57,10 @@ export async function createDocument(
 
 export async function listDocuments(pool: Pool, ownerId: string, opts: ListOptions): Promise<{ items: DocumentMetaRow[]; nextCursor: string | null }> {
   const params: unknown[] = [ownerId];
-  let where = "d.owner_id = $1 AND d.deleted_at IS NULL";
+  // Visibles : les documents possédés + ceux des projets où l'utilisateur est
+  // membre (décision D26 — adhésion au projet, tous ses documents).
+  let where =
+    "d.deleted_at IS NULL AND (d.owner_id = $1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = d.project_id AND m.user_id = $1))";
   if (opts.q) {
     params.push(`%${opts.q}%`);
     where += ` AND (d.title ILIKE $${params.length} OR d.content_md ILIKE $${params.length})`;

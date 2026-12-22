@@ -301,6 +301,43 @@ describe("collaboration WS /collab", () => {
     guestWs.close();
   });
 
+  it("D26 : membre du projet — scope selon le rôle ; sans adhésion → 4403", async () => {
+    const iso = await createIsolatedDoc("Projet membre D26");
+    const carol = await registerSession(app, "carol@test.local", "carol-password-1", "Carol");
+
+    // Sans adhésion (et sans partage) : 4403.
+    const stranger = await rawConnect("/collab", carol.cookie);
+    stranger.send(authFrame(iso.docId, ""));
+    await waitAuth(stranger);
+    expect(await waitClose(stranger)).toBe(4403);
+
+    // Membre « read » : authentifié, scope readonly.
+    const addRead = await apiCall(app, "POST", `/api/projects/${iso.projectId}/members`, {
+      session: alice,
+      body: { email: "carol@test.local", role: "read" },
+    });
+    expect(addRead.statusCode).toBe(201);
+    const readWs = await rawConnect("/collab", carol.cookie);
+    readWs.send(authFrame(iso.docId, ""));
+    const readFrame = await waitAuth(readWs);
+    expect(readFrame.authType).toBe(2);
+    expect(readFrame.text).toBe("readonly");
+    readWs.close();
+
+    // Promotion « write » : scope read-write.
+    const promote = await apiCall(app, "PATCH", `/api/projects/${iso.projectId}/members/${carol.userId}`, {
+      session: alice,
+      body: { role: "write" },
+    });
+    expect(promote.statusCode).toBe(200);
+    const writeWs = await rawConnect("/collab", carol.cookie);
+    writeWs.send(authFrame(iso.docId, ""));
+    const writeFrame = await waitAuth(writeWs);
+    expect(writeFrame.authType).toBe(2);
+    expect(writeFrame.text).toBe("read-write");
+    writeWs.close();
+  });
+
   it("D17 : le même jeton ouvre un AUTRE document du projet ; hors projet → 4403", async () => {
     const iso = await createIsolatedDoc("Projet D17");
     const share = await createShare(iso.docId, "read");

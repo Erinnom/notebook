@@ -1,5 +1,9 @@
 /**
  * routes/auth.ts — /api/auth/* (openapi : register, login, logout, me).
+ *
+ * D24 : l'inscription peut être désactivée par l'administrateur (table
+ * `settings`) ; le PREMIER compte créé (instance vide — assistant /launchpad)
+ * est l'administrateur. D25 : les comptes SSO n'ont pas de mot de passe local.
  */
 
 import type { FastifyInstance } from "fastify";
@@ -13,8 +17,9 @@ import {
   destroySession,
   setSessionCookie,
 } from "../auth/sessions.js";
-import { createUser, findUserByEmail } from "../db/queries/users.js";
-import { conflict, unauthorized } from "../lib/errors.js";
+import { countUsers, createUser, findUserByEmail } from "../db/queries/users.js";
+import { isRegistrationEnabled } from "../db/queries/settings.js";
+import { conflict, forbidden, unauthorized } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import { sanitizePseudo } from "../lib/sanitize.js";
 
@@ -29,8 +34,14 @@ const LoginBody = z.object({
   password: z.string().min(1),
 });
 
-function userJson(u: { id: string; email: string; pseudo: string; created_at: Date }) {
-  return { id: u.id, email: u.email, pseudo: u.pseudo, createdAt: u.created_at.toISOString() };
+function userJson(u: { id: string; email: string; pseudo: string; is_admin: boolean; created_at: Date }) {
+  return {
+    id: u.id,
+    email: u.email,
+    pseudo: u.pseudo,
+    isAdmin: u.is_admin,
+    createdAt: u.created_at.toISOString(),
+  };
 }
 
 export async function authRoutes(app: FastifyInstance, deps: AppDeps): Promise<void> {
@@ -41,6 +52,15 @@ export async function authRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
     const pseudo = sanitizePseudo(body.pseudo);
     if (!pseudo) throw unauthorized("Pseudo invalide");
 
+    // Instance vide → l'inscription est toujours ouverte (assistant
+    // /launchpad) et le compte créé est L'administrateur (D24). Sinon :
+    // l'administrateur peut avoir désactivé l'inscription.
+    const existingCount = await countUsers(pool);
+    const isFirstUser = existingCount === 0;
+    if (!isFirstUser && !(await isRegistrationEnabled(pool))) {
+      throw forbidden("Inscriptions désactivées");
+    }
+
     const existing = await findUserByEmail(pool, body.email);
     if (existing) throw conflict("Email déjà utilisé");
 
@@ -50,6 +70,7 @@ export async function authRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
         email: body.email,
         passwordHash: await hashPassword(body.password, config),
         pseudo,
+        isAdmin: isFirstUser,
       });
     } catch (error) {
       // Course : l'index unique sur lower(email) tranche.
@@ -66,7 +87,8 @@ export async function authRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
     const body = parse(LoginBody, request.body);
     const user = await findUserByEmail(pool, body.email);
     if (!user) throw unauthorized("Identifiants invalides");
-    const ok = await verifyPassword(user.password_hash, body.password);
+    // Compte SSO sans mot de passe local (D25) : verify("") échoue → 401.
+    const ok = await verifyPassword(user.password_hash ?? "", body.password);
     if (!ok) throw unauthorized("Identifiants invalides");
 
     const token = await createSessionForUser(pool, config, user.id, request);

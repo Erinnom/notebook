@@ -16,6 +16,7 @@ export interface SessionRow {
 export interface AuthenticatedSession extends SessionRow {
   email: string;
   pseudo: string;
+  is_admin: boolean;
 }
 
 export async function createSession(
@@ -34,7 +35,7 @@ export async function createSession(
 /** Session valide (non expirée) jointe à l'utilisateur, ou null. */
 export async function findActiveSession(pool: Pool, tokenHash: Buffer): Promise<AuthenticatedSession | null> {
   const { rows } = await pool.query<AuthenticatedSession>(
-    `SELECT s.id, s.user_id, s.expires_at, u.email, u.pseudo
+    `SELECT s.id, s.user_id, s.expires_at, u.email, u.pseudo, u.is_admin
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1

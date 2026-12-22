@@ -56,6 +56,18 @@ const EnvSchema = z.object({
   RESULTS_DIR: z.string().min(1).default("/results"),
   /** Racine de la SPA buildée servie en statique (image Docker : /app/public). */
   STATIC_DIR: z.string().default(""),
+  /** SSO OIDC (décision D25) — activé quand OIDC_ISSUER_URL ET OIDC_CLIENT_ID
+   *  sont renseignés. La configuration se fait PAR VARIABLE D'ENVIRONNEMENT
+   *  (décision utilisateur 2026-12-22) ; le panneau d'administration se contente
+   *  d'afficher l'état. Détection : <issuer>/.well-known/openid-configuration. */
+  OIDC_ISSUER_URL: z.string().default(""),
+  OIDC_CLIENT_ID: z.string().default(""),
+  /** Client confidentiel : secret envoyé au token endpoint. Vide = client public. */
+  OIDC_CLIENT_SECRET: z.string().default(""),
+  /** Scopes demandés à l'autorisation (openid obligatoire). */
+  OIDC_SCOPES: z.string().default("openid email profile"),
+  /** URI de rappel enregistrée chez l'IdP. Vide = PUBLIC_URL + /api/auth/oidc/callback. */
+  OIDC_REDIRECT_URI: z.string().default(""),
 });
 
 export type Config = z.infer<typeof EnvSchema>;
@@ -69,6 +81,18 @@ export function allowedOrigins(config: Config): string[] {
   } catch {
     return [];
   }
+}
+
+/** SSO OIDC activé : issuer ET client id renseignés (décision D25). */
+export function oidcEnabled(config: Config): boolean {
+  return config.OIDC_ISSUER_URL.trim() !== "" && config.OIDC_CLIENT_ID.trim() !== "";
+}
+
+/** URI de rappel par défaut : PUBLIC_URL + /api/auth/oidc/callback. */
+export function oidcRedirectUri(config: Config): string {
+  if (config.OIDC_REDIRECT_URI.trim() !== "") return config.OIDC_REDIRECT_URI.trim();
+  const base = new URL(config.PUBLIC_URL);
+  return new URL("/api/auth/oidc/callback", base.origin).toString();
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

@@ -28,6 +28,7 @@ import { authenticateFromToken } from "../auth/sessions.js";
 import { tokenHash, colorFromId } from "../lib/ids.js";
 import { sanitizePseudo } from "../lib/sanitize.js";
 import { getDocument, storeDocumentState } from "../db/queries/documents.js";
+import { findMembership } from "../db/queries/members.js";
 import {
   findActiveShareForDocument,
   findShareByTokenHash,
@@ -183,7 +184,24 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
       };
     }
 
-    // Utilisateur non-propriétaire : partage actif portant sur le PROJET du
+    // D26 : membre du projet du document — rôle read | write | manage
+    // (manage ≡ write pour la collaboration ; la propriété reste implicite).
+    if (document.project_id) {
+      const memberRole = await findMembership(pool, session.user_id, document.project_id);
+      if (memberRole) {
+        payload.connectionConfig.readOnly = memberRole === "read";
+        return {
+          kind: "user",
+          userId: session.user_id,
+          actorPseudo: session.pseudo,
+          documentId: payload.documentName,
+          role: memberRole === "read" ? "read" : "write",
+          expiresAt: session.expires_at,
+        };
+      }
+    }
+
+    // Utilisateur sans adhésion : partage actif portant sur le PROJET du
     // document (décision D17).
     const share = await findActiveShareForDocument(pool, payload.documentName);
     if (!share) {
