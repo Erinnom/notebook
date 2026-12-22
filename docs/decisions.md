@@ -626,6 +626,11 @@ inscrits ; rôles read / write / manage + transfert de propriété ; section
   `read-write`, sans accès → 4403.
 - **Front** : section « Partagés avec moi » au dashboard (propriétaire,
   rôle, quitter) ; page `/share/:id` étendue : membres (ajout/rôle/retrait/
-  transfert) + quitter ; liens de partage inchangés (D17).
+  transfert) + quitter ; liens de partage inchangés (D17). L'ajout de membre
+  propose des SUGGESTIONS : dès 3 caractères saisis, `GET
+  /api/users/search?q=…` (session, 3–64 caractères, 10 résultats max,
+  champs limités à id/email/pseudo) renvoie les comptes correspondants
+  (pseudo ou email) ; le clic remplit l'email — la saisie libre d'un email
+  reste possible (compte inscrit requis, 404 sinon).
 - **Cascades** : projet supprimé → adhésions ; compte supprimé (admin) →
   l'utilisateur quitte tous ses projets membres.

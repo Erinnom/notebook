@@ -23,6 +23,9 @@ Toutes les versions notables de ce projet sont consignées ici.
   write / manage, transfert de propriété au dashboard, bouton Quitter). Une
   section « Partagés avec moi » s'affiche au tableau de bord. L'adhésion
   ouvre tous les documents du projet, y compris en collaboration temps réel.
+  L'ajout de membre suggère les comptes correspondants dès 3 lettres
+  (`GET /api/users/search`, 10 résultats max) : cliquer une suggestion
+  remplit l'email ; la saisie libre reste possible.
 - **Légendes pour les blocs de code** — décision D23 : l'attribut pandoc
   `caption="…"` (```` ```{caption="Ma légende" .lang} ````) produit une
   légende « Listing N. … » — bandeau titré numéroté du codebox en PDF

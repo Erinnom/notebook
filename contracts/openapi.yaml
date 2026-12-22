@@ -38,6 +38,7 @@ tags:
   - name: system
   - name: admin
   - name: projects
+  - name: users
 
 paths:
   # ---------------------------------------------------------------- system
@@ -1317,6 +1318,44 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  # ------------------------------------------------- recherche d'utilisateurs
+  /api/users/search:
+    get:
+      tags: [users]
+      operationId: searchUsers
+      summary: Recherche d'utilisateurs (pseudo ou email)
+      description: >-
+        Suggestions de l'ajout de membre (décision utilisateur
+        2026-12-22) : dès 3 caractères saisis, la page Partages propose les
+        comptes correspondants. `q` de 3 à 64 caractères ; correspondance
+        insensible à la casse sur le pseudo OU l'email ; au plus 10
+        résultats triés par pseudo. Seuls id/email/pseudo sont exposés.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 64 }
+      responses:
+        "200":
+          description: Comptes correspondants (liste vide si aucun)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 10
+                    items: { $ref: "#/components/schemas/UserSummary" }
+        "400":
+          description: "`q` manquant ou trop court"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
 components:
   parameters:
     DocId:
@@ -1490,6 +1529,17 @@ components:
         pseudo: { type: string }
         role: { type: string, enum: [read, write, manage] }
         createdAt: { type: string, format: date-time }
+
+    UserSummary:
+      description: >-
+        Élément de `GET /api/users/search` (suggestions d'ajout de membre) :
+        seuls ces trois champs sont exposés.
+      type: object
+      required: [id, email, pseudo]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        pseudo: { type: string }
 
     AdminStatus:
       description: "État de l'instance (`GET /api/admin/status`, décision D24)."
