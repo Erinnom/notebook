@@ -427,3 +427,46 @@ dans le code markdown. »
   modifications pandoc/Lua + PDF introuvable à la lecture) ; attribution de
   zones par page PDF (fragile aux sauts de ligne) ; double-clic = sélection
   seule (ne remplit pas l'exigence « exactement là »).
+
+### D21 — Commandes de définition TeX : filtrage restreint aux nœuds Math (2026-12-22)
+
+Bug constaté : « 1.31.45 tablenone » typeseté au-dessus des tableaux, à la
+fois dans le rendu fidèle et dans le PDF (le rendu fidèle EST le PDF via
+pdfjs — un seul pipeline LaTeX concerned, cf. `FaithfulPreview.tsx`).
+
+Diagnostic (reproduction dans l'image worker, pipeline complet + extraction
+`pdftotext`) :
+
+- `safety.lua` (contrat §6) scrubbe `\def`/`\renewcommand` dans les blocs
+  bruts. Or sous `--from=markdown-raw_tex-raw_attribute` le reader ne
+  produit AUCUN bloc brut latex (vérifié : `\begin{center}` → simples `Str`,
+  ```` ```{=latex} ```` → `Code` nu) : les seuls blocs bruts présents quand
+  `safety` tourne sont émis par les FILTERS AMONT.
+- `callouts.lua` émet `\renewcommand{\arraystretch}{1.45}` (mécanique des
+  tableaux) → scrubbed en `{\arraystretch}{1.45}` → « 1.3 » (valeur posée par
+  le `.sty`) + « 1.45 » = `1.31.45`.
+- Le writer pandoc (invoqué par `callouts.lua` via `pandoc.write`) émet
+  `{\def\LTcaptype{none}` → scrubbed en `{\LTcaptype{none}` → « table »
+  (expansion de `\providecommand\LTcaptype{table}` de longtable.sty) +
+  « none » = `tablenone`.
+- Artefact adjacent de la même famille : l'entête courante affichait
+  « 0 Document » — `\sectionmark` typesetait `\thesection` (= 0) alors que
+  `secnumdepth=-\maxdimen` (numérotation désactivée, défaut).
+
+Décisions :
+
+- **Contrat §6 amendé** : les commandes de DÉFINITION (`\def`,
+  `\renewcommand`, `\newcommand`, `\let`) ne sont filtrées que dans les
+  nœuds `Math` (où l'utilisateur peut réellement les injecter :
+  `$\def\x{1}$`). Les commandes E/S + expansion (`\input`, `\write`,
+  `\catcode`, `\csname`…) restent filtrées partout (Math + blocs bruts).
+- **`sectionmark` des deux thèmes** : le numéro de section ne devient
+  `\markright` que si `\c@secnumdepth ≥ 0` ; sinon titre seul.
+- Alternatives écartées : réécriture de `callouts.lua` en `\@namedef`
+  (invisibilise le scrub mais ne règle pas le code utilisateur verbatim
+  avec `\def`, et masque le vrai problème : le scrub porte sur du texte
+  filtre-généré, pas utilisateur) ; retrait de `\def` de la liste contrat
+  sans amendment (le contrat doit décrire la réalité).
+- Vérifié : reproduction worker-image avant/après (`pdftotext` propre,
+  numérotation activée toujours « 1 Document » / « 1.1 Section un »), suite
+  worker 58/58.

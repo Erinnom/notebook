@@ -4,6 +4,16 @@ Toutes les versions notables de ce projet sont consignées ici.
 
 ## Non publié
 
+- **Rendu PDF : artefacts de numérotation corrigés** — décision D21 :
+  « 1.31.45 tablenone » au-dessus des tableaux (rendu fidèle et PDF — un
+  seul pipeline) : `safety.lua` ne scrubbe plus les commandes de
+  définition de macros (`\def`, `\renewcommand`, `\newcommand`, `\let`)
+  dans les blocs bruts — sous `markdown-raw_tex-raw_attribute` ces blocs
+  sont tous émis par les filtres amont (mécanique des tableaux), pas par
+  l'utilisateur ; elles restent filtrées dans les nœuds `Math`. Contrat
+  §6 amendé. Même famille : l'entête courante n'affiche plus le « 0 »
+  parasite (« 0 Document ») quand la numérotation est désactivée — le
+  numéro de section ne figure dans l'entête que si elle est active.
 - **Double-clic → curseur dans la source** — décision D20 : un double-clic sur
   un élément des aperçus RAPIDE et FIDÈLE place le curseur de l'éditeur
   exactement à la position correspondante dans le code Markdown (mapping

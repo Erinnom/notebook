@@ -144,7 +144,10 @@
   \parbox[t]{0.28\textwidth}{\centering\tplFooterMeta}}
 \newcommand{\tplFooterRightBox}{%
   \parbox[t]{0.1\textwidth}{\raggedleft\sffamily\footnotesize\color{accent}\bfseries\thepage}}
-\renewcommand{\sectionmark}[1]{\markright{\thesection\ #1}}
+% Entête : n'affiche le numéro de section que si la numérotation est
+% active — sinon \thesection vaut toujours « 0 » (secnumdepth négatif)
+% et l'entête typesetait un « 0 Document » parasite.
+\renewcommand{\sectionmark}[1]{\markright{\ifnum\c@secnumdepth<0 #1\else\thesection\ #1\fi}}
 \renewcommand{\headrule}{{\color{accent!40}\hrule width\headwidth height\headrulewidth}}
 \renewcommand{\footrule}{}
 \pagestyle{fancy}

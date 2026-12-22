@@ -4,23 +4,33 @@
 -- (1) Neutralise le HTML brut : supprime les RawBlock/RawInline de format
 --     "html" (défense en profondeur : --from retire raw_attribute, mais
 --     raw_html reste actif pour le HTML source).
--- (2) Filtre les commandes TeX dangereuses dans les nœuds Math et les
---     blocs bruts (liste du contrat §6) : la commande est supprimée, les
---     arguments entre accolades restent inertes.
+-- (2) Filtre les commandes TeX dangereuses (liste du contrat §6) : la
+--     commande est supprimée, les arguments entre accolades restent
+--     inertes. Nuance D21 (2026-12-22) : les commandes de DÉFINITION
+--     (\def, \renewcommand, \newcommand, \let) ne sont filtrées que dans
+--     les nœuds Math — sous --from=markdown-raw_tex-raw_attribute le
+--     reader ne produit AUCUN bloc brut latex, donc les blocs bruts
+--     présents quand safety tourne sont tous émis par les filtres amont
+--     (mécanique des tableaux : {\def\LTcaptype{none}},
+--     \renewcommand{\arraystretch}{1.45}) ou reproduisent du code
+--     utilisateur en verbatim (encadré codebox). Les filtrer ici cassait
+--     le rendu : `\def`/`\renewcommand` supprimés laissaient des groupes
+--     nus typesetés au-dessus des tableaux (« 1.31.45 tablenone »).
 -- (3) Bloque les URLs d'images non résolues depuis `asset:` (tout ce qui
 --     n'est pas `assets/<fichier>` issu du manifeste) : placeholder.
 --
 -- Extension motivée (voir REPORT-phase1.md) : les URLs `javascript:` des
 -- liens sont neutralisées (vecteur XSS classique dans un aperçu HTML).
 
--- Commandes dangereuses, par longueur décroissante (\write18 avant
--- \write, \includeonly avant \include, etc.).
+-- Commandes dangereuses filtrées dans les blocs bruts ET les nœuds Math
+-- (E/S fichiers, catcodes, expansion). Par longueur décroissante
+-- (\write18 avant \write, \includeonly avant \include) : la logique de
+-- préfixe ci-dessous ne protège que les csnames plus longs suivis d'une
+-- lettre.
 local DANGEROUS = {
   "\\includeonly",
-  "\\renewcommand",
   "\\expandafter",
   "\\scantokens",
-  "\\newcommand",
   "\\write18",
   "\\openout",
   "\\openin",
@@ -29,15 +39,31 @@ local DANGEROUS = {
   "\\csname",
   "\\endcsname",
   "\\input",
-  "\\def",
-  "\\let",
   "\\write",
 }
 
+-- Commandes de DÉFINITION de macros : filtrées dans les nœuds Math
+-- SEULEMENT (D21). Voir le commentaire (2) en tête de fichier.
+local DEFINITIONS = {
+  "\\renewcommand",
+  "\\newcommand",
+  "\\def",
+  "\\let",
+}
+
+-- Liste complète appliquée aux nœuds Math (E/S + définitions).
+local DANGEROUS_WITH_DEFINITIONS = {}
+for _, cmd in ipairs(DANGEROUS) do
+  DANGEROUS_WITH_DEFINITIONS[#DANGEROUS_WITH_DEFINITIONS + 1] = cmd
+end
+for _, cmd in ipairs(DEFINITIONS) do
+  DANGEROUS_WITH_DEFINITIONS[#DANGEROUS_WITH_DEFINITIONS + 1] = cmd
+end
+
 -- Supprime une commande TeX dangereuse si elle n'est pas le préfixe
 -- d'un nom de commande plus long (\def ne touche pas \definecolor).
-local function scrub(text)
-  for _, cmd in ipairs(DANGEROUS) do
+local function scrub(text, cmds)
+  for _, cmd in ipairs(cmds) do
     local from = 1
     local found = true
     while found do
@@ -77,7 +103,7 @@ function RawBlock(el)
     return {}
   end
   if el.format == "latex" then
-    local t = scrub_js_scheme(scrub(el.text))
+    local t = scrub_js_scheme(scrub(el.text, DANGEROUS))
     if t == el.text then return nil end
     return pandoc.RawBlock("latex", t)
   end
@@ -89,7 +115,7 @@ function RawInline(el)
     return {}
   end
   if el.format == "latex" then
-    local t = scrub_js_scheme(scrub(el.text))
+    local t = scrub_js_scheme(scrub(el.text, DANGEROUS))
     if t == el.text then return nil end
     return pandoc.RawInline("latex", t)
   end
@@ -98,7 +124,7 @@ end
 
 function Math(el)
   local t = el.text or ""
-  local scrubbed = scrub_js_scheme(scrub(t))
+  local scrubbed = scrub_js_scheme(scrub(t, DANGEROUS_WITH_DEFINITIONS))
   if scrubbed == t then return nil end
   el.text = scrubbed
   return el

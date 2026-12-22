@@ -126,7 +126,10 @@
   \parbox[t]{0.28\textwidth}{\centering\tplFooterMeta}}
 \newcommand{\tplFooterRightBox}{%
   \parbox[t]{0.1\textwidth}{\raggedleft\sffamily\footnotesize\color{ink}\bfseries\thepage}}
-\renewcommand{\sectionmark}[1]{\markright{\thesection\ #1}}
+% Entête : n'affiche le numéro de section que si la numérotation est
+% active — sinon \thesection vaut toujours « 0 » (secnumdepth négatif)
+% et l'entête typesetait un « 0 Document » parasite.
+\renewcommand{\sectionmark}[1]{\markright{\ifnum\c@secnumdepth<0 #1\else\thesection\ #1\fi}}
 % Filet d'en-tête : noir fin.
 \renewcommand{\headrule}{{\color{ink!50}\hrule width\headwidth height\headrulewidth}}
 \renewcommand{\footrule}{}
