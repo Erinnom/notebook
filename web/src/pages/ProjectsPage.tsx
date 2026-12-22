@@ -20,13 +20,20 @@ import { Link } from 'react-router';
 
 import { api } from '../api';
 import { errorMessage } from '../api/client';
-import type { ProjectSummary } from '../api/types';
+import type { MemberRole, ProjectSummary, SharedProjectSummary } from '../api/types';
 import { Button, ErrorNotice } from '../components/ui';
 import { useToasts, ToastStack } from '../components/Toast';
 
 function formatDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('fr-FR');
+}
+
+/** Libellé du rôle d'adhésion (D26). */
+export function roleLabel(role: MemberRole): string {
+  if (role === 'write') return 'Lecture + écriture';
+  if (role === 'manage') return 'Gestion';
+  return 'Lecture seule';
 }
 
 /**
@@ -51,6 +58,8 @@ function useDelayedFlag(active: boolean, delayMs = 300): boolean {
 
 export function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  /** Projets reçus (« Partagés avec moi », D26). */
+  const [shared, setShared] = useState<SharedProjectSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -61,6 +70,8 @@ export function ProjectsPage() {
   const [submitting, setSubmitting] = useState(false);
   /** Suppression en vol : fige la ligne concernée (pas de double DELETE). */
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  /** Quitter un projet partagé en vol. */
+  const [leavingId, setLeavingId] = useState<string | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const { toasts, push, dismiss } = useToasts();
   const showSkeleton = useDelayedFlag(projects === null);
@@ -68,11 +79,13 @@ export function ProjectsPage() {
   const load = useCallback(async (): Promise<void> => {
     setError(null);
     try {
-      const list = await api.listProjects();
+      const [list, sharedList] = await Promise.all([api.listProjects(), api.listSharedProjects()]);
       setProjects(list.items);
+      setShared(sharedList.items);
     } catch (loadError) {
       setError(errorMessage(loadError));
       setProjects([]);
+      setShared([]);
     }
   }, []);
 
@@ -135,6 +148,22 @@ export function ProjectsPage() {
       push(errorMessage(deleteError));
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleLeave = async (project: SharedProjectSummary): Promise<void> => {
+    if (!window.confirm(`Quitter le projet « ${project.name} » ? Vous perdrez l'accès à ses documents.`)) {
+      return;
+    }
+    setLeavingId(project.id);
+    try {
+      await api.leaveProject(project.id);
+      push(`Vous avez quitté « ${project.name} ».`, 'success');
+      await load();
+    } catch (leaveError) {
+      push(errorMessage(leaveError));
+    } finally {
+      setLeavingId(null);
     }
   };
 
@@ -207,7 +236,7 @@ export function ProjectsPage() {
         </ul>
       ) : null}
 
-      {projects !== null && projects.length === 0 ? (
+      {projects !== null && projects.length === 0 && (shared === null || shared.length === 0) ? (
         /* État vide conçu : titre + une phrase + UNE action primaire —
            jamais un simple « aucun résultat » abandonné à lui seul. */
         <div className="nb-empty" data-testid="projects-empty">
@@ -272,6 +301,39 @@ export function ProjectsPage() {
           </li>
         ))}
       </ul>
+
+      {/* ---------------------------------------- Partagés avec moi (D26) */}
+      {shared !== null && shared.length > 0 ? (
+        <section style={{ marginTop: '1.5rem' }} aria-labelledby="shared-title">
+          <h2 id="shared-title">Partagés avec moi</h2>
+          <ul className="nb-project-list" data-testid="shared-project-list">
+            {shared.map((project) => (
+              <li key={project.id} className="nb-project-item" data-testid={`shared-item-${project.id}`}>
+                <Link to={`/projects/${project.id}`} data-testid={`shared-name-${project.id}`}>
+                  {project.name}
+                </Link>
+                <span className="nb-project-meta nb-muted">
+                  par <strong>{project.ownerPseudo}</strong> ·{' '}
+                  <span className="nb-badge" data-testid={`shared-role-${project.id}`}>
+                    {roleLabel(project.role)}
+                  </span>{' '}
+                  · {project.documentCount} document{project.documentCount > 1 ? 's' : ''} · modifié
+                  le {formatDate(project.updatedAt)}
+                </span>
+                <span className="nb-spacer" style={{ flex: 1 }} />
+                <Button
+                  small
+                  disabled={leavingId === project.id}
+                  onClick={() => void handleLeave(project)}
+                  data-testid={`shared-leave-${project.id}`}
+                >
+                  {leavingId === project.id ? '…' : 'Quitter'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </main>
   );
 }

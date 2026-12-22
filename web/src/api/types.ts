@@ -22,6 +22,8 @@ export interface User {
   id: string;
   email: string;
   pseudo: string;
+  /** Administrateur de l'instance (décision D24 — premier compte). */
+  isAdmin: boolean;
   createdAt?: string;
 }
 
@@ -195,4 +197,75 @@ export interface SpellcheckResponse {
   available: boolean;
   language: string;
   matches: SpellcheckMatch[];
+}
+
+/* --------------------------------------------------------------------- */
+/* Administration (D24) + SSO OIDC (D25) + membres de projet (D26).      */
+/* --------------------------------------------------------------------- */
+
+/** GET /api/admin/status — état PUBLIC de l'instance ; `isAdmin` renseigné
+ *  seulement si une session est présente (null sinon). */
+export interface AdminStatus {
+  instanceEmpty: boolean;
+  registrationEnabled: boolean;
+  /** SSO configuré par variables d'environnement (lecture seule côté UI). */
+  oidcEnabled: boolean;
+  isAdmin: boolean | null;
+}
+
+/** GET /api/admin/users — compte géré par l'administrateur. */
+export interface AdminUser {
+  id: string;
+  email: string;
+  pseudo: string;
+  isAdmin: boolean;
+  createdAt: string;
+}
+
+/** GET /api/auth/oidc/config — état du SSO (public). */
+export interface OidcConfig {
+  enabled: boolean;
+}
+
+/** Rôle d'adhésion à un projet (D26). Le propriétaire est un rôle IMPLICITE
+ *  au-dessus de « manage » (hiérarchie server, ROLE_RANK). */
+export type MemberRole = 'read' | 'write' | 'manage';
+
+/** Rôle tel que renvoyé par GET /api/projects/:id (`myRole`). */
+export type MyProjectRole = 'owner' | MemberRole;
+
+/** GET /api/projects/:id/members — membre du projet. */
+export interface ProjectMember {
+  userId: string;
+  email: string;
+  pseudo: string;
+  role: MemberRole;
+  createdAt: string;
+}
+
+/** GET /api/projects/shared — projet reçu (« Partagés avec moi », D26). */
+export interface SharedProjectSummary {
+  id: string;
+  name: string;
+  ownerPseudo: string;
+  role: MemberRole;
+  documentCount: number;
+  updatedAt: string;
+}
+
+/** GET /api/projects/:id — détail d'un projet ACCESSIBLE (propriétaire ou
+ *  membre — D26) ; 404 sans accès (confidentialité D16). */
+export interface ProjectDetail {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  ownerPseudo: string;
+  myRole: MyProjectRole;
+}
+
+/** POST /api/projects/:id/transfer — cession de propriété (D26). */
+export interface TransferResult {
+  id: string;
+  ownerId: string;
 }

@@ -19,6 +19,8 @@ vi.mock('../src/api', () => ({
     createProject: vi.fn(),
     renameProject: vi.fn(),
     deleteProject: vi.fn(),
+    listSharedProjects: vi.fn(),
+    leaveProject: vi.fn(),
     listDocuments: vi.fn(),
     createDocument: vi.fn(),
     deleteDocument: vi.fn(),
@@ -82,6 +84,9 @@ beforeEach(() => {
   vi.mocked(api.listDocuments).mockReset();
   vi.mocked(api.createDocument).mockReset();
   vi.mocked(api.deleteDocument).mockReset();
+  // Défaut : aucun projet partagé (« Partagés avec moi » vide, D26).
+  vi.mocked(api.listSharedProjects).mockReset().mockResolvedValue({ items: [] });
+  vi.mocked(api.leaveProject).mockReset();
 });
 
 describe('ProjectsPage (« Mes Projets »)', () => {
@@ -169,6 +174,61 @@ describe('ProjectsPage (« Mes Projets »)', () => {
     fireEvent.click(screen.getByTestId(`project-delete-${PROJECT_ID}`));
 
     expect(api.deleteProject).not.toHaveBeenCalled();
+  });
+
+  /* ------------------------------------------- Partagés avec moi (D26) */
+
+  const SHARED = {
+    id: OTHER_PROJECT_ID,
+    name: 'Projet de Bob',
+    ownerPseudo: 'Bob',
+    role: 'write' as const,
+    documentCount: 2,
+    updatedAt: '2026-12-20T09:00:00.000Z',
+  };
+
+  it('« Partagés avec moi » : section avec propriétaire, rôle et bouton Quitter', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue({ items: [PROJECT] });
+    vi.mocked(api.listSharedProjects).mockResolvedValue({ items: [SHARED] });
+    renderProjects();
+
+    await waitFor(() => expect(screen.getByTestId('shared-project-list')).toBeTruthy());
+    expect(screen.getByText('Partagés avec moi')).toBeTruthy();
+    expect(screen.getByTestId(`shared-name-${OTHER_PROJECT_ID}`)).toBeTruthy();
+    expect(screen.getByText('Bob')).toBeTruthy();
+    // Rôle traduit : write → « Lecture + écriture ».
+    expect(screen.getByTestId(`shared-role-${OTHER_PROJECT_ID}`).textContent).toBe('Lecture + écriture');
+    // Pas de bouton Renommer/Supprimer sur les projets reçus.
+    expect(screen.queryByTestId(`project-rename-${OTHER_PROJECT_ID}`)).toBeNull();
+    expect(screen.queryByTestId(`project-delete-${OTHER_PROJECT_ID}`)).toBeNull();
+  });
+
+  it('quitter un projet partagé : confirmation puis DELETE …/members/me', async () => {
+    stubConfirm(true);
+    vi.mocked(api.listProjects).mockResolvedValue({ items: [PROJECT] });
+    vi.mocked(api.listSharedProjects)
+      .mockResolvedValueOnce({ items: [SHARED] })
+      .mockResolvedValue({ items: [] });
+    vi.mocked(api.leaveProject).mockResolvedValue(undefined);
+    renderProjects();
+
+    await waitFor(() => expect(screen.getByTestId(`shared-leave-${OTHER_PROJECT_ID}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`shared-leave-${OTHER_PROJECT_ID}`));
+
+    await waitFor(() => expect(api.leaveProject).toHaveBeenCalledWith(OTHER_PROJECT_ID));
+    await waitFor(() => expect(screen.queryByTestId('shared-project-list')).toBeNull());
+  });
+
+  it('quitter : confirmation refusée → aucun appel', async () => {
+    stubConfirm(false);
+    vi.mocked(api.listProjects).mockResolvedValue({ items: [PROJECT] });
+    vi.mocked(api.listSharedProjects).mockResolvedValue({ items: [SHARED] });
+    renderProjects();
+
+    await waitFor(() => expect(screen.getByTestId(`shared-leave-${OTHER_PROJECT_ID}`)).toBeTruthy());
+    fireEvent.click(screen.getByTestId(`shared-leave-${OTHER_PROJECT_ID}`));
+
+    expect(api.leaveProject).not.toHaveBeenCalled();
   });
 });
 

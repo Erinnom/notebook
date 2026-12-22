@@ -51,6 +51,11 @@ export function AppShell() {
         <ThemeToggle />
         {user ? (
           <>
+            {user.isAdmin ? (
+              <Link to="/admin" className="nb-muted" data-testid="topbar-admin">
+                Administration
+              </Link>
+            ) : null}
             <span className="nb-muted" data-testid="topbar-user">
               {user.pseudo}
             </span>

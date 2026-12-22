@@ -27,7 +27,7 @@ vi.mock('../src/api', () => ({
   },
 }));
 
-const USER = { id: 'u-1', email: 'a@b.c', pseudo: 'Alice' };
+const USER = { id: 'u-1', email: 'a@b.c', pseudo: 'Alice', isAdmin: false };
 
 function htmlTheme(): string | null {
   return document.documentElement.getAttribute('data-theme');

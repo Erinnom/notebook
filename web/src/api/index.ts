@@ -10,6 +10,8 @@
 import { apiBaseUrl } from '../config';
 import { apiRequest, ApiError } from './client';
 import type {
+  AdminStatus,
+  AdminUser,
   Asset,
   CreateShareRequest,
   Document,
@@ -17,7 +19,11 @@ import type {
   DocumentList,
   DocumentMeta,
   HealthResponse,
+  MemberRole,
+  OidcConfig,
   Project,
+  ProjectDetail,
+  ProjectMember,
   ProjectSummary,
   RenderAccepted,
   RenderRequest,
@@ -25,7 +31,9 @@ import type {
   Share,
   ShareCreated,
   ShareResolution,
+  SharedProjectSummary,
   SpellcheckResponse,
+  TransferResult,
   User,
 } from './types';
 
@@ -68,6 +76,58 @@ export const api = {
     return apiRequest<User>('/api/auth/me', { signal });
   },
 
+  /* ------------------------------------------------- SSO OIDC (D25) */
+  /** État du SSO (public) — le bouton « Se connecter avec SSO » s'affiche
+   *  seulement si `enabled`. */
+  oidcConfig(signal?: AbortSignal): Promise<OidcConfig> {
+    return apiRequest<OidcConfig>('/api/auth/oidc/config', { signal });
+  },
+
+  /** URL de démarrage du flux OIDC (navigation navigateur — le server renvoie
+   *  un 302 vers l'IdP). `next` : cible interne après connexion. */
+  oidcLoginUrl(next?: string): string {
+    const suffix = next ? `?next=${encodeURIComponent(next)}` : '';
+    return `${apiBaseUrl}/api/auth/oidc/login${suffix}`;
+  },
+
+  /* ------------------------------------------------- administration (D24) */
+  /** État de l'instance (public ; `isAdmin` si session). */
+  adminStatus(signal?: AbortSignal): Promise<AdminStatus> {
+    return apiRequest<AdminStatus>('/api/admin/status', { signal });
+  },
+
+  /** Comptes gérés (admin). */
+  adminListUsers(signal?: AbortSignal): Promise<AdminUser[]> {
+    return apiRequest<AdminUser[]>('/api/admin/users', { signal });
+  },
+
+  /** (Ré)initialisation du mot de passe d'un compte (admin, 204). */
+  adminResetPassword(userId: string, password: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/admin/users/${enc(userId)}/password`, {
+      method: 'POST',
+      body: { password },
+      signal,
+    });
+  },
+
+  /** Suppression d'un compte — projets/documents/adihésions en cascade
+   *  (admin, 204 ; 409 soi-même / dernier admin). */
+  adminDeleteUser(userId: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/admin/users/${enc(userId)}`, { method: 'DELETE', signal });
+  },
+
+  /** Bascule de l'inscription (admin). */
+  adminUpdateSettings(
+    body: { registrationEnabled: boolean },
+    signal?: AbortSignal,
+  ): Promise<{ registrationEnabled: boolean }> {
+    return apiRequest<{ registrationEnabled: boolean }>('/api/admin/settings', {
+      method: 'PATCH',
+      body,
+      signal,
+    });
+  },
+
   // ------------------------------------------------------------ projects
   /** Mes projets (décision D16) — tri : modification décroissante (server). */
   listProjects(signal?: AbortSignal): Promise<{ items: ProjectSummary[] }> {
@@ -86,6 +146,72 @@ export const api = {
    *  supprimés (server, décision D16). */
   deleteProject(id: string, signal?: AbortSignal): Promise<void> {
     return apiRequest<void>(`/api/projects/${enc(id)}`, { method: 'DELETE', signal });
+  },
+
+  /* --------------------------------------- partage entre utilisateurs (D26) */
+  /** Détail d'un projet ACCESSIBLE (propriétaire ou membre) ; 404 sans accès. */
+  getProject(id: string, signal?: AbortSignal): Promise<ProjectDetail> {
+    return apiRequest<ProjectDetail>(`/api/projects/${enc(id)}`, { signal });
+  },
+
+  /** Projets reçus (« Partagés avec moi »). */
+  listSharedProjects(signal?: AbortSignal): Promise<{ items: SharedProjectSummary[] }> {
+    return apiRequest<{ items: SharedProjectSummary[] }>('/api/projects/shared', { signal });
+  },
+
+  /** Membres du projet (owner|manage requis côté server). */
+  listMembers(projectId: string, signal?: AbortSignal): Promise<ProjectMember[]> {
+    return apiRequest<ProjectMember[]>(`/api/projects/${enc(projectId)}/members`, { signal });
+  },
+
+  /** Ajout d'un membre par email (404 si l'email est inconnu). */
+  addMember(
+    projectId: string,
+    body: { email: string; role: MemberRole },
+    signal?: AbortSignal,
+  ): Promise<ProjectMember> {
+    return apiRequest<ProjectMember>(`/api/projects/${enc(projectId)}/members`, {
+      method: 'POST',
+      body,
+      signal,
+    });
+  },
+
+  /** Changement de rôle d'un membre. */
+  setMemberRole(
+    projectId: string,
+    userId: string,
+    role: MemberRole,
+    signal?: AbortSignal,
+  ): Promise<ProjectMember> {
+    return apiRequest<ProjectMember>(`/api/projects/${enc(projectId)}/members/${enc(userId)}`, {
+      method: 'PATCH',
+      body: { role },
+      signal,
+    });
+  },
+
+  /** Retrait d'un membre (204). */
+  removeMember(projectId: string, userId: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/projects/${enc(projectId)}/members/${enc(userId)}`, {
+      method: 'DELETE',
+      signal,
+    });
+  },
+
+  /** Quitter un projet (membre uniquement — 409 pour le propriétaire). */
+  leaveProject(projectId: string, signal?: AbortSignal): Promise<void> {
+    return apiRequest<void>(`/api/projects/${enc(projectId)}/members/me`, { method: 'DELETE', signal });
+  },
+
+  /** Cession de propriété à un membre (l'ancien propriétaire devient
+   *  « manage »). */
+  transferProject(projectId: string, userId: string, signal?: AbortSignal): Promise<TransferResult> {
+    return apiRequest<TransferResult>(`/api/projects/${enc(projectId)}/transfer`, {
+      method: 'POST',
+      body: { userId },
+      signal,
+    });
   },
 
   // ------------------------------------------------------------ documents
