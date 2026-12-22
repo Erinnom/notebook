@@ -92,8 +92,12 @@ $if(graphics)$
 \makeatother
 % Scale images if necessary, so that they will not overflow the page margins
 \setkeys{Gin}{width=\maxwidth,height=\maxheight,keepaspectratio}
+% [H] : les figures (images légendées) sont placées EXACTEMENT où le
+% markdown les place — pas de flottaison en haut/bas de page. Le package
+% `float` fournit le descripteur `H` (sinon : erreur « unknown placement »).
+\usepackage{float}
 \makeatletter
-\def\fps@figure{htbp}
+\def\fps@figure{H}
 \makeatother
 $endif$
 $if(svg)$
