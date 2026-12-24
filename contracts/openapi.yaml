@@ -587,6 +587,11 @@ paths:
       tags: [documents]
       operationId: listDocuments
       summary: Lister mes documents (corbeille exclue)
+      description: >-
+        Visibles : les documents possédés, ceux des projets où l'appelant est
+        membre (D26), ET ceux des projets qu'il POSSÈDE (bug 2026-12-24 — un
+        document créé par un membre dans le projet du propriétaire lui était
+        invisible ; le propriétaire n'est pas « membre » de son propre projet).
       security: [{ sessionCookie: [] }]
       parameters:
         - name: q
@@ -657,6 +662,11 @@ paths:
       tags: [documents]
       operationId: getDocument
       summary: Détail d'un document (métadonnées ; le contenu vient de Yjs/WS)
+      description: >-
+        Renvoie `myRole` — le rôle EFFECTIF de l'appelant sur ce document
+        (`owner` implicite : propriétaire du document OU du projet ; sinon le
+        rôle membre du projet, décision D26). Le front s'en sert pour le vrai
+        droit d'édition (bug d'accès 2026-12-24).
       security: [{ sessionCookie: [] }]
       responses:
         "200":
@@ -716,16 +726,20 @@ paths:
     get:
       tags: [assets]
       operationId: listDocumentAssets
-      summary: Lister les images d'un document (arborescence latérale du SPA)
+      summary: Lister les images du projet (arborescence latérale du SPA)
       description: |
-        Images du document, tri stable par création croissante. Gardes :
-        session **propriétaire** (404 si le document est inconnu ou étranger,
-        comme `GET /api/documents/{id}`) OU jeton de partage **ACTIF** dont le
-        PROJET contient ce document, en rôle `read` OU `write` (décision D17 —
-        `X-Share-Token` ; même extension minimale que `uploadAsset`, élargie au
-        rôle lecture : un lecteur doit voir les images, l'aperçu les affiche
-        déjà). 401 sans session ni jeton ; 403 jeton inactif (révoqué/expiré)
-        ou dont le projet ne contient pas le document.
+        Images du PROJET du document — celles du document ouvert ET de ses
+        documents frères (bug 2026-12-24 : référencer une image d'un autre
+        document), tri stable par création croissante, chaque item portant son
+        `documentId`. Renommage/suppression d'une image frère autorisés depuis
+        la route de n'importe quel document du même projet. Gardes :
+        session **avec accès** au document (404 si le document est inconnu ou
+        étranger, comme `GET /api/documents/{id}`) OU jeton de partage
+        **ACTIF** dont le PROJET contient ce document, en rôle `read` OU
+        `write` (décision D17 — `X-Share-Token` ; un lecteur doit voir les
+        images, l'aperçu les affiche déjà). 401 sans session ni jeton ; 403
+        jeton inactif (révoqué/expiré) ou dont le projet ne contient pas le
+        document.
       security: [{ sessionCookie: [] }, { shareTokenHeader: [] }]
       responses:
         "200":
@@ -1582,6 +1596,15 @@ components:
               format: uuid
               nullable: true
               description: Projet de rattachement (décision D16) — `null` uniquement pour des données antérieures à la migration 002 non rattachées.
+            myRole:
+              type: string
+              nullable: true
+              enum: [owner, read, write, manage]
+              description: >-
+                Rôle EFFECTIF de l'appelant sur ce document — `owner` implicite
+                (propriétaire du projet ou du document) ou rôle membre du projet
+                (D26). Le front s'en sert pour le vrai droit d'édition ; `null`
+                quand le rôle n'est pas résolution (appels internes).
             shareCount:
               type: integer
               description: Nombre de liens de partage ACTIFS du PROJET du document (décision D17).
@@ -1600,10 +1623,18 @@ components:
 
     AssetSummary:
       type: object
-      description: Élément du listing `GET /api/documents/{id}/assets` (arborescence latérale).
+      description: >-
+        Élément du listing `GET /api/documents/{id}/assets` (arborescence
+        latérale). Périmètre PROJET (bug 2026-12-24) : images du document OUVERT
+        ET de ses documents frères du même projet — une `asset:<id>` d'un autre
+        document peut être référencée (résolution au rendu, manifeste projet).
       required: [id, filename, mime, byteSize, createdAt]
       properties:
         id: { type: string, format: uuid }
+        documentId:
+          type: string
+          format: uuid
+          description: Document PROPRIÉTAIRE de l'image (diffère de `{id}` pour les images frères listées).
         filename: { type: string }
         mime: { type: string }
         byteSize: { type: integer }

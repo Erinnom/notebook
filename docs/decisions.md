@@ -634,3 +634,100 @@ inscrits ; rôles read / write / manage + transfert de propriété ; section
   reste possible (compte inscrit requis, 404 sinon).
 - **Cascades** : projet supprimé → adhésions ; compte supprimé (admin) →
   l'utilisateur quitte tous ses projets membres.
+
+### D27 — OIDC : `code_verifier` transmis au endpoint de token (2026-12-24)
+
+Constat post-V1.1.0 : le callback `/api/oidc/callback` échangait le code
+contre un token SANS renvoyer le `code_verifier` PKCE dans le corps de la
+requête POST vers le endpoint de token — la vérification PKCE échouait côté
+provider (challenge S256 enregistré à `/authorize`, jamais presented).
+
+- `exchangeCode` prend désormais `codeVerifier` et l'envoie en
+  `code_verifier` dans le body ; `client_secret` n'est envoyé que s'il est
+  non vide (clients publics PKCE-only).
+- Le verifier stocké dans le cookie HttpOnly à `/authorize` est relu et
+  passé tel quel au callback. Flux S256 préservé ; test étendu
+  (`test/oidc.test.ts`) : le body capturé du token-endpoint porte un
+  `code_verifier` cohérent avec le challenge de `/authorize`.
+
+### D28 — Rôle EFFECTIF du document : `myRole` (2026-12-24)
+
+Bug d'accès : un membre « write » d'un projet partagé voyait ses documents
+en LECTURE SEULE — le front comparait `doc.ownerId !== user.id` seul, alors
+que le server (WS + REST) accordait déjà les bons droits via l'adhésion
+(D26).
+
+- `getDocument(pool, id, userId?) : LEFT JOIN project_members` calcule
+  `my_role` : `owner` IMPLICITE (propriétaire du document OU du projet —
+  le propriétaire n'est pas membre de son propre projet), sinon le rôle
+  membre ; `null` si `userId` omis (appels internes : Hocuspocus, guest).
+- `GET /api/documents/:id` expose `myRole` ; le PATCH renvoie aussi la ligne
+  FRAÎCHE (avec rôle) pour que l'état du front ne régresse pas au renommage.
+- Front : `canEdit = myRole ∈ {owner, write, manage}`. Le vrai garde-fou
+  reste côté server.
+
+### D29 — Visibilité PROPRIÉTAIRE des documents du projet (2026-12-24)
+
+Bug : un document créé par un MEMBRE dans le projet du propriétaire lui
+était invisible — `listDocuments` ne couvrait que `owner_id` du document +
+adhésion membre, or le propriétaire n'est pas « membre » de son propre
+projet.
+
+- Clause ajoutée : `OR EXISTS (projects p WHERE p.owner_id = $1 AND p.id =
+  d.project_id)`. Le propriétaire voit TOUS les documents de ses projets,
+  présents et à venir (cohérent avec D17/D26 : l'adhésion ouvre tous les
+  documents, dans les deux sens).
+
+### D30 — Assets périmètre PROJET : référence inter-documents (2026-12-24)
+
+Exigence : « impossibilité de faire référence à un asset dans un autre
+document ». Les images sont stockées par document mais le PARTAGE porte sur
+le projet (D17) — le périmètre de résolution suit le projet.
+
+- `listProjectAssets` : images du document OUVERT + documents frères du même
+  projet (deux documents actifs, même `project_id` non null). Le listing
+  `GET /api/documents/:id/assets` (session OU jeton — même garde) renvoie
+  ces images triées par création, chaque item portant son `documentId`
+  (contrat `AssetSummary`).
+- Manifeste de rendu (`listAssetManifest` → payload RenderJob) : même
+  périmètre — le worker n'a pas de réseau, tout doit tenir dans le payload ;
+  une `asset:<id>` d'un document frère RÉSOUT (aperçu + PDF).
+- PATCH/DELETE d'une image : le garde porte sur le PROJET — une image frère
+  est renommable/supprimable depuis la route de n'importe quel document du
+  même projet (404 sinon, comme le reste : confidentialité D16).
+- L'arborescence affiche les images frères avec un marqueur discret « autre
+  document » ; aucun changement de composant requis pour le listing (elle
+  affiche ce que le server renvoie).
+- Bug latent corrigé au passage : l'upload passait un uuid DB généré à
+  `createAsset` différent de l'uuid du `storage_path` — la ligne et le
+  fichier divergeaient (manifeste/`asset:<id>` pointaient vers un nom de
+  fichier inexistant). L'id explicite == id du chemin est désormais imposé.
+
+### D31 — Partage en DRAWER, pas en page (2026-12-24)
+
+Exigence : « Ouvrir le partage dans un volet comme pour l'entête yaml et non
+pas charger une page entière ».
+
+- `ShareManagePage` refactorée : le corps devient `SharePanel({ projectId })`
+  (source de vérité unique) ; la page `/share/:id` reste (lien PROFOND,
+  conserve le comportement précédent) et le simple wrapper `<SharePanel>`.
+- `ShareDrawer` : overlay fixed + `.nb-drawer` — MÊME pattern que
+  `YamlHeaderPanel` (aucun reflow du layout verrouillé sur le viewport) ;
+  fermeture par clic overlay ou bouton « Fermer ».
+- Le bouton « Partager » de la page document ouvre le drawer (plus de
+  navigation) ; le droit d'y accéder reste celui du server (`manage` ou
+  propriétaire — le panel affiche « Accès en lecture seule » sinon).
+
+### D32 — PDF automatique au passage sur l'aperçu fidèle (2026-12-24)
+
+Exigence : « Le passage de l'aperçu rapide à fidèle doit charger
+automatiquement le PDF ». L'exigence 2026-12-21 (« rendu manuel ») portait
+sur le re-rendu APRÈS ÉDITION : elle est préservée.
+
+- Effet `previewTab` (DocPage + GuestPage) : venue sur l'onglet fidèle sans
+  `pdfUrl` et hors rendu en cours → `renderFaithful()` automatiquement, UNE
+  fois par venue (ref `faithfulAutoLoaded` remis à false au retour sur
+  l'onglet rapide). Un ÉCHEC ne boucle pas (pas de retry automatique).
+- Le bouton « Relancer le rendu PDF » reste le déclencheur de
+  RAFRAÎCHISSEMENT (recompiler le contenu courant) ; `pdfStale` signale
+  l'obsolescence comme avant.

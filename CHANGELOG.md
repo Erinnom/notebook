@@ -2,6 +2,32 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **Correction OIDC : `code_verifier` transmis au endpoint de token** — le
+  callback échangeait le code SANS verifier PKCE (vérification S256 en échec
+  côté provider) ; il l'envoie désormais dans le corps de l'échange, et
+  n'envoie `client_secret` que s'il est défini (clients publics).
+- **Droit d'édition effectif (`myRole`)** — un membre « write »/« manage »
+  d'un projet partagé voyait les documents en lecture seule : le front
+  comparait `ownerId` seul. `GET /api/documents/:id` expose désormais le rôle
+  effectif (owner implicite ou rôle membre — décisions D27/D28).
+- **Visibilité propriétaire** — un document créé par un membre dans le projet
+  du propriétaire lui apparaît désormais (il n'est pas « membre » de son
+  propre projet) — décision D29.
+- **Images référencées entre documents** — les assets sont au périmètre
+  PROJET : le listing et le manifeste de rendu incluent les images des
+  documents frères (référençables via `asset:<id>`, aperçu + PDF), et
+  renommage/suppression d'une image frère est autorisé — décision D30.
+  Correction latente : l'uuid de la ligne d'asset égale désormais celui du
+  chemin de stockage.
+- **Partage en volet (drawer)** — « Partager » ouvre un panneau latéral (même
+  pattern que l'entête YAML) au lieu de charger une page ; le lien profond
+  `/share/:id` est conservé — décision D31.
+- **PDF automatique sur l'aperçu fidèle** — le passage rapide → fidèle lance
+  la compilation PDF sans clic ; « Relancer le rendu PDF » ne sert qu'au
+  rafraîchissement — décision D32.
+
 ## 1.1.0 — 2026-12-22
 
 - **Instance auto-administrée : /launchpad, panneau admin, inscription** —
