@@ -269,3 +269,82 @@ describe('spellcheckLinter : filtre les diagnostics tombant sur du vidé', () =>
     expect(fetchSpellcheck).not.toHaveBeenCalled();
   });
 });
+
+describe('mathématiques TeX exclues de la vérification (D35)', () => {
+  it('vide le display $$…$$ multi-lignes ET l’inline $…$ (exemple utilisateur)', () => {
+    const doc =
+      'Avant\n\n$$\n\\int_{0}^{\\infty} e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n$$ et $E = mc^2$\n\nApres.';
+    const out = stripForSpellcheck(mdState(doc));
+    expect(out).toHaveLength(doc.length);
+    const displayFrom = doc.indexOf('$$');
+    const displayTo = doc.indexOf('$$', displayFrom + 2) + 2;
+    const inlineFrom = doc.indexOf('$E');
+    const inlineTo = doc.indexOf('$', inlineFrom + 2) + 1;
+    // Prose préservée autour des math.
+    expect(out.slice(0, displayFrom)).toBe('Avant\n\n');
+    expect(out.slice(displayTo, inlineFrom)).toBe(' et ');
+    expect(out.slice(inlineTo)).toBe('\n\nApres.');
+    // Régions math vidées (espaces + sauts de ligne uniquement).
+    expect(out.slice(displayFrom, displayTo)).toMatch(/^[ \n]+$/);
+    expect(out.slice(inlineFrom, inlineTo)).toMatch(/^[ \n]+$/);
+    expect(out).not.toContain('int');
+    expect(out).not.toContain('mc');
+  });
+
+  it('display en milieu de paragraphe : $$x$$ vidé', () => {
+    const out = stripForSpellcheck(mdState('a $$x$$ b'));
+    // $$x$$ = 2..7 → 5 espaces vidés ; les 2 espaces de prose (1 et 7)
+    // restent → 7 espaces entre « a » et « b ».
+    expect(out).toBe('a       b');
+  });
+
+  it('devise : « 5 $ et 10 $ », « $50 et $60 », « x$50y$60z » ne sont PAS du math', () => {
+    // Règles pandoc tex_math_dollars vérifiées une à une contre pandoc 3.14.
+    for (const doc of ['coûte 5 $ et 10 $', 'prix $50 et $60', 'x$50y$60z', 'dollars 100$ et 200$']) {
+      expect(stripForSpellcheck(mdState(doc))).toBe(doc);
+    }
+  });
+
+  it('« \\$ » échappé n’ouvre pas des math', () => {
+    expect(stripForSpellcheck(mdState('a \\$b\\$ c'))).toBe('a \\$b\\$ c');
+  });
+
+  it('inline sur saut de ligne simple : vidée ; ligne vide : pas du math', () => {
+    const docA = 'a $x\nb$c fin';
+    const outA = stripForSpellcheck(mdState(docA));
+    expect(outA.startsWith('a ')).toBe(true);
+    expect(outA.endsWith(' fin')).toBe(true);
+    expect(outA.slice(2, 7)).toMatch(/^[ \n]+$/); // $x\nb$c = 2..7
+
+    const docB = 'a $x\n\nb$ fin';
+    expect(stripForSpellcheck(mdState(docB))).toBe(docB);
+  });
+
+  it('math à l’intérieur d’un bloc code : une seule région fusionnée', () => {
+    const doc = 'avant\n\n```\n$x$ et $y$\n```\n\napres';
+    expect(strippedRanges(mdState(doc))).toHaveLength(1);
+  });
+
+  it('image et math qui se chevauchent : régions fusionnées', () => {
+    const doc = 'a $![x](y)$ b';
+    expect(strippedRanges(mdState(doc))).toHaveLength(1);
+  });
+
+  it('document entièrement mathématique → aucun appel LT', async () => {
+    const doc = '$$x^2$$ $y_1$';
+    const fetchSpellcheck = vi.fn(async (_text: string): Promise<SpellcheckResponse> => ({
+      available: true,
+      language: 'fr',
+      matches: [],
+    }));
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdownExtensions(), spellcheckLinter(fetchSpellcheck)],
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    view.destroy();
+    expect(fetchSpellcheck).not.toHaveBeenCalled();
+  });
+});

@@ -4,9 +4,10 @@
  * ici on les mappe vers des `Diagnostic` CodeMirror : squiggles + tooltips
  * + actions de remplacement rapides (clic sur la suggestion → correction).
  *
- * Exclusions (bug 2026-12-22, cf. D22) : les blocs de code, le code inline
- * et les images ne sont PAS fournis à LanguageTool — vidés en espaces
- * (sauts de ligne préservés) avant l'envoi, offsets inchangés.
+ * Exclusions (bug 2026-12-22 D22, mathématiques D35) : les blocs de code,
+ * le code inline, les images et les mathématiques TeX (`$…$`, `$$…$$`) ne
+ * sont PAS fournis à LanguageTool — vidés en espaces (sauts de ligne
+ * préservés) avant l'envoi, offsets inchangés.
  *
  * Dégradation gracieuse : `available: false` (ou erreur réseau) → aucun
  * diagnostic, l'édition continue sans bruit.
@@ -53,6 +54,21 @@ export function toDiagnostics(response: SpellcheckResponse): Diagnostic[] {
  *  ne possède pas de nœud Image. */
 const IMAGE_RE = /!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?|<img\b[^>]*>/gi;
 
+/**
+ * Mathématiques TeX (extension pandoc `tex_math_dollars`, activée par défaut
+ * — règles vérifiées contre pandoc 3.14). Lezer-markdown ne possède AUCUN
+ * nœud math (les `$` sont du texte brut dans un paragraphe), d'où une regex,
+ * comme pour les images.
+ *  - display `$$…$$` : contenu quelconque, multi-lignes — pandoc traite
+ *    « a $$ b $$ c » et « $$\nx\n$$ » comme du math display ;
+ *  - inline `$…$` : non-espace à droite de l'ouverture ; clôture avec
+ *    non-espace à gauche ET suivi d'AUCUN chiffre (règle devise : « $50 et
+ *    $60 » n'est pas du math) ; saut de ligne simple toléré, ligne vide NON
+ *    (bloquée par `(?!\n\n)`) ; `\$` échappé n'ouvre pas.
+ */
+const MATH_RE =
+  /\$\$[\s\S]+?\$\$|(?<!\\)(?<!\$)\$(?!\s)(?:(?!\n\n)[^$\\]|\\[\s\S])+?(?<!\s)\$(?!\d)/g;
+
 /** Nœuds lezer-markdown = « code » exclu de la vérification. */
 const CODE_NODES = new Set(['FencedCode', 'CodeBlock', 'InlineCode']);
 
@@ -75,6 +91,9 @@ export function strippedRanges(state: EditorState): Array<[number, number]> {
     },
   });
   for (const match of text.matchAll(IMAGE_RE)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  for (const match of text.matchAll(MATH_RE)) {
     ranges.push([match.index, match.index + match[0].length]);
   }
   if (ranges.length === 0) return [];
@@ -106,7 +125,7 @@ export function isBlankedMatch(
 
 /**
  * Retire du texte FOURNI À LANGUAGE TOOL les blocs de code (clôturés et
- * indentés), le code inline et les images (bug 2026-12-22).
+ * indentés), le code inline, les images et les mathématiques TeX (D22/D35).
  *
  * Méthode : le VIDAGE — chaque caractère exclu devient un espace (les
  * `\n` sont préservés pour que LT garde la structure paragraphique).
@@ -117,9 +136,9 @@ export function isBlankedMatch(
  * Détection du code = ARBRE DE SYNTAXE lezer (déjà parseur de l'éditeur,
  * `markdownExtensions()` toujours présent) : CommonMark exact — clôtures
  * avec info, clôture plus longue que l'ouverture, blocs indentés en
- * contexte (liste, paragraphe). Images = regex (pas de nœud Image).
- * Les chevauchements (regex image à l'intérieur d'un bloc code) sont
- * fusionnés avant le vidage.
+ * contexte (liste, paragraphe). Images et mathématiques = regex (lezer
+ * n'a ni nœud Image ni nœud math). Les chevauchements (image ou math à
+ * l'intérieur d'un bloc code) sont fusionnés avant le vidage.
  */
 export function stripForSpellcheck(state: EditorState): string {
   const text = state.doc.toString();
