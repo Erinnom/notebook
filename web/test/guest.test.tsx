@@ -37,6 +37,7 @@ import { api } from '../src/api';
 import { ApiError } from '../src/api/client';
 import { createCollabProvider } from '../src/collab/provider';
 import { GuestPage } from '../src/pages/GuestPage';
+import { APP_VERSION } from '../src/version';
 
 function renderGuest(path: string) {
   return render(
@@ -137,7 +138,7 @@ describe('GuestPage', () => {
     // Le bandeau affiche le PROJET (D17), pas un document.
     expect(screen.getByTestId('guest-project-name').textContent).toBe('Projet multipage');
     // Tampon discret de version + dépôt GitHub présent aussi côté invité.
-    expect(screen.getByTestId('version-stamp').textContent).toContain('v1.1.2');
+    expect(screen.getByTestId('version-stamp').textContent).toContain(`v${APP_VERSION}`);
     window.localStorage.removeItem('nb.tree-open');
     void container;
   });

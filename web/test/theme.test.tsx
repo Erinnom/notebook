@@ -20,6 +20,7 @@ import { ThemeToggle } from '../src/components/ThemeToggle';
 import { createCollabDoc } from '../src/collab/ydoc';
 import { MarkdownEditor } from '../src/editor/MarkdownEditor';
 import { resetTheme, setTheme, THEME_STORAGE_KEY, useTheme } from '../src/theme';
+import { APP_VERSION, REPO_URL } from '../src/version';
 
 vi.mock('../src/api', () => ({
   api: {
@@ -176,10 +177,12 @@ describe('AppShell', () => {
       </MemoryRouter>,
     );
     const stamp = await screen.findByTestId('version-stamp');
-    expect(stamp.textContent).toContain('v1.1.2');
+    // Version LUE depuis package.json (src/version) — le bump de release ne
+    // casse plus ce test en dur.
+    expect(stamp.textContent).toContain(`v${APP_VERSION}`);
     const link = stamp.querySelector('a');
     expect(link).not.toBeNull();
-    expect(link?.getAttribute('href')).toBe('https://github.com/Erinnom/notebook');
+    expect(link?.getAttribute('href')).toBe(REPO_URL);
     expect(link?.getAttribute('aria-label')).toMatch(/Dépôt GitHub/);
   });
 });
