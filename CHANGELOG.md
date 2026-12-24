@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.2 — 2026-12-24
 
 - **Collaboration : le propriétaire du projet accède aux documents créés par
   ses membres** — l'authentification WebSocket ne vérifiait que l'adhésion
