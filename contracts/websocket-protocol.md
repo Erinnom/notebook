@@ -71,6 +71,12 @@ SINON (utilisateur, cookie) :
   1. session = cookie "nb_session" → SHA-256 → SELECT sessions JOIN users
   2. SI absente/expirée → throw (4401)
   3. SI document.owner_id = session.user_id → role "owner", readOnly = false
+     SINON rôle EFFECTIF sur le projet du document (D26/D28, resolveProjectRole) :
+       - owner implicite (projects.owner_id) → role "owner", readOnly = false
+       - adhésion « read » → role "read", readOnly = true
+       - adhésion « write » ou « manage » → role "write", readOnly = false
+       (le propriétaire du projet n'est JAMAIS membre — D26 ; sans cette
+       branche, il était rejeté en 4403 sur un document créé par un membre)
      SINON partage ACTIF portant sur le PROJET du document (décision D17) :
         SI trouvé → role = share.role, readOnly = (role = 'read')
         SINON → throw (4403)

@@ -731,3 +731,30 @@ sur le re-rendu APRÈS ÉDITION : elle est préservée.
 - Le bouton « Relancer le rendu PDF » reste le déclencheur de
   RAFRAÎCHISSEMENT (recompiler le contenu courant) ; `pdfStale` signale
   l'obsolescence comme avant.
+
+### D33 — Actualisation périodique REST de l'arborescence (2026-12-24)
+
+Bug : « la création d'un nouveau document dans un projet partagé ne
+s'actualise pas pour tout le monde, de même pour les images ». Les listes
+de l'arborescence (documents + images) n'étaient re-fetchées qu'au montage
+ou à la navigation : les créations D'AUTRES utilisateurs n'apparaissaient
+jamais sans action manuelle.
+
+- `TreeSidebar` : re-périodique REST (`TREE_POLL_MS` = 10 s) des deux
+  listings (`listDocuments` filtré projet, `listDocumentAssets`) — même
+  pattern que le statut de rendu (`useRender`) : AUCUNE dépendance
+  nouvelle, aucun canal push. Polling SUSPENDU onglet caché
+  (`document.hidden`).
+- `GuestPage` : re-polling de `GET /api/s/{token}` (la liste des documents
+  de l'invité vient de la résolution, D17). Le document OUVERT n'est jamais
+  réinitialisé par un poll (choisi à la première résolution, conservé tant
+  qu'il existe) ; la résolution n'est remplacée QUE si son contenu change
+  (comparaison projectId/nom/rôle/documents) — sinon l'effet provider WS
+  la détruirait et la recréerait à chaque poll.
+- Erreur sur un poll : la dernière résolution/liste connue est conservée
+  (pas d'écran d'erreur éphémère) ; seule la charge INITIALE échouée affiche
+  l'erreur.
+- Alternative écartée : push via le WS Hocuspocus (un canal « tree » par
+  connexion) — plus de code serveur (hook store + diffusion), et le contenu
+  déjà synchronisé ne suffit pas : il faut la liste des DOCUMENTS, hors
+  portée du document ouvert. Le polling 10 s reste invisible en usage.

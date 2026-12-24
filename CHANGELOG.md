@@ -2,6 +2,21 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **Collaboration : le propriétaire du projet accède aux documents créés par
+  ses membres** — l'authentification WebSocket ne vérifiait que l'adhésion
+  (`project_members`) : le propriétaire (jamais « membre » de son propre
+  projet, D26) était rejeté en 4403 sur un document créé par un membre,
+  alors que REST accorde déjà le rôle effectif (D28). La connexion WS
+  résout désormais le rôle EFFECTIF du projet (`resolveProjectRole`) —
+  décision D26/D28, contrat `websocket-protocol.md` §3 mis à jour.
+- **Arborescence actualisée en continu** — les documents créés par d'autres
+  membres (et les images téléversées) apparaissent désormais chez tout le
+  monde sans navigation ni rechargement : re-périodique REST (10 s, onglet
+  caché suspendu) des listings « Documents » et « Images », y compris pour
+  l'invité (re-polling de la résolution du lien) — décision D33.
+
 ## 1.1.1 — 2026-12-24
 
 - **Correction OIDC : `code_verifier` transmis au endpoint de token** — le
