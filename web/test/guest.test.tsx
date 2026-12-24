@@ -236,4 +236,34 @@ describe('GuestPage', () => {
     renderGuest('/s/tok-fini');
     await waitFor(() => expect(screen.getByText('Lien expiré ou révoqué.')).toBeTruthy());
   });
+
+  it('passage rapide → fidèle : le PDF se charge automatiquement (exigence 2026-12-24)', async () => {
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      projectId: 'proj-1',
+      projectName: 'Projet partagé',
+      role: 'read',
+      documents: [{ id: 'doc-1', title: 'Doc partagé', updatedAt: '2026-12-16T10:00:00.000Z' }],
+    });
+    renderGuest('/s/tok-abc?pseudo=Invité');
+
+    // Rendu rapide (format html) démarré — précondition.
+    await waitFor(() =>
+      expect(api.guestStartRender).toHaveBeenCalledWith(
+        'tok-abc',
+        expect.objectContaining({ format: 'html' }),
+        expect.anything(),
+      ),
+    );
+
+    // Clic sur l'onglet fidèle SANS toucher au bouton « Relancer le rendu
+    // PDF » : la compilation PDF doit partir d'elle-même.
+    fireEvent.click(screen.getByRole('button', { name: 'Aperçu fidèle' }));
+    await waitFor(() =>
+      expect(api.guestStartRender).toHaveBeenCalledWith(
+        'tok-abc',
+        expect.objectContaining({ format: 'pdf' }),
+        expect.anything(),
+      ),
+    );
+  });
 });

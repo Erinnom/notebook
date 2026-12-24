@@ -193,6 +193,24 @@ export function GuestPage() {
     api: renderApi,
   });
 
+  // ---- passage rapide → fidèle : le PDF se charge TOUT SEUL (exigence
+  // utilisateur 2026-12-24, idem DocPage). Le bouton « Relancer le rendu
+  // PDF » reste le déclencheur de rafraîchissement ; un échec ne boucle pas.
+  const faithfulAutoLoaded = useRef(false);
+  useEffect(() => {
+    if (previewTab !== 'faithful') {
+      faithfulAutoLoaded.current = false;
+      return;
+    }
+    if (faithfulAutoLoaded.current) return;
+    if (render.pdfUrl || render.pdfPhase === 'pending') {
+      faithfulAutoLoaded.current = true;
+      return;
+    }
+    faithfulAutoLoaded.current = true;
+    render.renderFaithful();
+  }, [previewTab, render.pdfUrl, render.pdfPhase, render.renderFaithful]);
+
   // ---- orthographe (LanguageTool, décision D19) ----------------------------
   // Langue : champ YAML `lang` du document (défaut « fr ») ; référence stable
   // pour que l'adaptateur mémorisé [] ne force pas la recréation de la vue CM.
@@ -411,7 +429,9 @@ export function GuestPage() {
                     Aperçu fidèle
                   </button>
                 </div>
-                {/* Rendu PDF manuel — idem DocPage (exigence 2026-12-21). */}
+                {/* Le PDF se charge automatiquement au passage sur l'onglet
+                    fidèle (exigence 2026-12-24, idem DocPage) ; ce bouton ne
+                    sert qu'à rafraîchir. */}
                 {previewTab === 'faithful' ? (
                   <div className="nb-row" style={{ alignItems: 'center', gap: '0.5rem' }}>
                     {render.pdfStale ? (

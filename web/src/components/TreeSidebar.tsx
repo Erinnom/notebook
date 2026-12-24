@@ -16,7 +16,10 @@
  *   pas appeler `listDocuments` (pas de session) : la page guest fournit la
  *   liste du projet via `externalDocuments` (résolution `/api/s/{token}`) et
  *   la bascule de document via `onSelectDocument` (pas de navigation).
- * - Section « Images » : `listDocumentAssets` (openapi listDocumentAssets) ;
+ * - Section « Images » : `listDocumentAssets` (openapi listDocumentAssets) —
+ *   périmètre PROJET depuis le bug 2026-12-24 : les images des documents
+ *   frères du même projet sont listées aussi (référençables via
+ *   `asset:<id>`), avec un marqueur discret « autre document » ;
  *   vignette via fetch (mécanisme `fetchAssetImage` — jeton pour l'invité) ;
  *   clic = insertion `![nom](asset:<id>)` au curseur si le partage/la session
  *   autorise l'écriture, sinon copie du markdown ; bouton « copier » par ligne.
@@ -460,6 +463,11 @@ export function TreeSidebar({
                         </span>
                         <span className="nb-tree-img-meta">
                           {asset.mime.replace('image/', '').toUpperCase()} · {formatBytes(asset.byteSize)}
+                          {asset.documentId && asset.documentId !== documentId ? (
+                            <span className="nb-tree-img-foreign" title="Image d'un autre document du projet">
+                              {" "}· autre document
+                            </span>
+                          ) : null}
                         </span>
                       </span>
                     </button>

@@ -12,8 +12,8 @@
  *   est composé (`composeMarkdown`) et les documents hérités portant
  *   encore un bloc `---` en tête sont migrés (`migrateFrontmatter`).
  *
- * Lecture seule : défensive (`ownerId !== user.id`) — le server renvoie déjà
- * 404 sur GET pour un non-propriétaire ; le vrai garde-fou est côté WS.
+ * Lecture seule : rôle EFFECTIF du document (`myRole` — owner/write/manage
+ * écrivent, D26) ; le vrai garde-fou reste côté server (WS + REST).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +37,7 @@ import { QuickPreview } from '../preview/QuickPreview';
 import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
+import { ShareDrawer } from '../components/ShareDrawer';
 import { TreeSidebar, useTreeOpen } from '../components/TreeSidebar';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
@@ -69,6 +70,8 @@ export function DocPage() {
   const [exporting, setExporting] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(false);
+  /** Drawer « Partager » (exigence 2026-12-24 : un volet, pas une page). */
+  const [shareOpen, setShareOpen] = useState(false);
   /** Arborescence latérale : bascule mémorisée + rafraîchissement des images
    *  après chaque insertion (upload inclus — l'insertion passe par insertImage). */
   const [treeOpen, toggleTree] = useTreeOpen();
@@ -194,8 +197,14 @@ export function DocPage() {
   // changement de paramètre déclenche bien un re-rendu.
   const renderedMarkdown = useMemo(() => composeMarkdown(yaml, body), [yaml, body]);
 
-  // ---- lecture seule (défensive) ------------------------------------------
-  const readOnly = Boolean(doc?.ownerId && user && doc.ownerId !== user.id);
+  // ---- lecture seule : rôle EFFECTIF (bug d'accès 2026-12-24 — un membre
+  // « write »/« manage » voyait le document en lecture seule parce que
+  // `ownerId` seul était comparé). Écrivent : le propriétaire (rôle implicite
+  // `owner`), les membres ≥ write (D26). Le server (WS + REST) accordait déjà
+  // les bons droits — c'était uniquement la garde défensive du front.
+  const canEditDocument =
+    doc?.myRole === 'owner' || doc?.myRole === 'write' || doc?.myRole === 'manage';
+  const readOnly = doc !== null && !canEditDocument;
 
   // ---- orthographe (LanguageTool, décision D19) ----------------------------
   // La langue suit le champ YAML `lang` du document (défaut « fr »). Référence
@@ -233,6 +242,29 @@ export function DocPage() {
     enabled: Boolean(doc) && connection !== 'error',
     api: renderApi,
   });
+
+  // ---- passage rapide → fidèle : le PDF se charge TOUT SEUL (exigence
+  // utilisateur 2026-12-24 : « le passage de l'aperçu rapide à fidèle doit
+  // charger automatiquement le PDF »). L'exigence 2026-12-21 (« rendu
+  // manuel ») portait sur le re-rendu après édition : le bouton
+  // « Relancer le rendu PDF » reste le déclencheur de RAFRAÎCHissement.
+  // Déclenché une fois par venue sur l'onglet fidèle ; un échec ne boucle
+  // pas (pas de retry automatique).
+  const faithfulAutoLoaded = useRef(false);
+  useEffect(() => {
+    if (previewTab !== 'faithful') {
+      faithfulAutoLoaded.current = false;
+      return;
+    }
+    if (faithfulAutoLoaded.current) return;
+    // Résultat déjà disponible (ou rendu en cours) : rien à faire.
+    if (render.pdfUrl || render.pdfPhase === 'pending') {
+      faithfulAutoLoaded.current = true;
+      return;
+    }
+    faithfulAutoLoaded.current = true;
+    render.renderFaithful();
+  }, [previewTab, render.pdfUrl, render.pdfPhase, render.renderFaithful]);
 
   // ---- renommage (depuis l'arborescence latérale — brief utilisateur
   // 2026-12-17 : le renommage ne vit PLUS dans l'en-tête) -------------------
@@ -415,13 +447,14 @@ export function DocPage() {
           {creatingDoc ? 'Création…' : 'Nouveau document'}
         </Button>
         {doc.projectId ? (
-          <Link
-            className="nb-btn nb-btn--small nb-btn--ghost"
-            to={`/share/${doc.projectId}`}
+          <Button
+            small
+            className="nb-btn--ghost"
+            onClick={() => setShareOpen(true)}
             data-testid="share-project"
           >
             Partager
-          </Link>
+          </Button>
         ) : null}
         <span className="nb-toolbar-sep" aria-hidden="true" />
         <Button small variant="primary" onClick={() => void handleExportPdf()} disabled={exporting}>
@@ -432,7 +465,7 @@ export function DocPage() {
       <ErrorNotice message={connectionError} kind="warn" />
       <ToastStack toasts={toasts} onDismiss={dismiss} />
       {readOnly ? (
-        <ErrorNotice message="Lecture seule — ce document ne vous appartient pas." kind="warn" />
+        <ErrorNotice message="Lecture seule — votre rôle sur ce projet ne permet pas d'éditer." kind="warn" />
       ) : null}
 
       <div className={`nb-doc-layout${treeOpen ? ' nb-doc-layout--tree' : ''}`}>
@@ -499,9 +532,9 @@ export function DocPage() {
                 Aperçu fidèle
               </button>
             </div>
-            {/* Rendu PDF MANUEL (exigence utilisateur 2026-12-21) : la
-                compilation ne se relance plus seule après inactivité ; ce
-                bouton est le seul déclencheur, et le texte discret signale
+            {/* Le PDF se charge automatiquement au passage sur l'onglet fidèle
+                (exigence 2026-12-24) ; ce bouton ne sert QU'À rafraîchir
+                (recompiler le contenu courant), et le texte discret signale
                 l'obsolescence du PDF affiché. */}
             {previewTab === 'faithful' ? (
               <div className="nb-row" style={{ alignItems: 'center', gap: '0.5rem' }}>
@@ -550,6 +583,9 @@ export function DocPage() {
           onClose={() => setImageOpen(false)}
           onInsert={insertImage}
         />
+      ) : null}
+      {shareOpen && doc?.projectId ? (
+        <ShareDrawer projectId={doc.projectId} onClose={() => setShareOpen(false)} />
       ) : null}
     </main>
   );

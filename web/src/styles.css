@@ -869,6 +869,12 @@ textarea,
   white-space: nowrap;
 }
 
+/* Marqueur « autre document » (image d'un document frère du projet —
+   bug 2026-12-24) : discret, même mémo. */
+.nb-tree-img-foreign {
+  font-style: italic;
+}
+
 /* Bouton « copier le markdown » : même boîte 20px que les autres
    actions (icône ⧉) — le texte « copier » grugeait ~44px sur la
    largeur de la ligne image (constat 2026-12-20). */

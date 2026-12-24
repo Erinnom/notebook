@@ -51,6 +51,10 @@ export interface Document extends DocumentMeta {
   /** Projet de rattachement (décision D16) — null pour des données
    *  antérieures à la migration 002 non rattachées. */
   projectId?: string | null;
+  /** Rôle EFFECTIF de l'appelant sur ce document (owner implicite ou rôle
+   *  membre — D26) : le front calcule le vrai droit d'édition (bug d'accès
+   *  2026-12-24 — un membre « write » voyait le document en lecture seule). */
+  myRole?: 'owner' | 'read' | 'write' | 'manage' | null;
   shareCount?: number;
   latestPdfJobId?: string | null;
 }
@@ -89,9 +93,14 @@ export interface Asset {
 }
 
 /** components/schemas/AssetSummary — listing `GET /api/documents/:id/assets`
- *  (arborescence latérale ; tri création croissant côté server). */
+ *  (arborescence latérale ; tri création croissant côté server). Périmètre
+ *  PROJET : images du document ouvert ET de ses documents frères (bug
+ *  2026-12-24 — référencer une image d'un autre document). */
 export interface DocumentAsset {
   id: string;
+  /** Document propriétaire de l'image (diffère du document ouvert pour les
+   *  images frères listées). */
+  documentId?: string;
   filename: string;
   mime: string;
   byteSize: number;

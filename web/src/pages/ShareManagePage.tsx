@@ -1,6 +1,12 @@
 /**
- * Gestion d'un PROJET (propriétaire ou membre « manage » — décisions D17/D26)
- * — page /share/:id :
+ * Gestion d'un PROJET (propriétaire ou membre « manage » — décisions D17/D26).
+ *
+ * `SharePanel` est le corps RÉUTILISABLE : il vit dans le drawer « Partager »
+ * de la page document (exigence utilisateur 2026-12-24 : « ouvrir le partage
+ * dans un volet comme pour l'entête yaml et non pas charger une page entière »
+ * — voir components/ShareDrawer.tsx) ET dans la page /share/:id (lien profond,
+ * conserve le comportement précédent).
+ *
  *  - LIENS de partage (rôle read/write + expiration optionnelle) : le lien
  *    ouvre TOUS les documents du projet, présents et à venir ; créer, copier,
  *    révoquer (coupure WS immédiate côté server — contrat §5) ;
@@ -32,8 +38,7 @@ function formatDate(iso: string | null | undefined): string {
 
 const MEMBER_ROLES: MemberRole[] = ['read', 'write', 'manage'];
 
-export function ShareManagePage() {
-  const { id = '' } = useParams<{ id: string }>();
+export function SharePanel({ projectId }: { projectId: string }) {
   const { toasts, push, dismiss } = useToasts();
   const { user } = useAuth();
 
@@ -74,18 +79,18 @@ export function ShareManagePage() {
     try {
       // Détail du projet ACCESSIBLE (propriétaire ou membre — D26) ;
       // 404 si le projet est absent ou sans accès (confidentialité D16).
-      const detail = await api.getProject(id);
+      const detail = await api.getProject(projectId);
       setProject(detail);
       const [listShares, listMembers] = await Promise.all([
-        api.listShares(id).catch(() => [] as Share[]),
-        api.listMembers(id).catch(() => [] as ProjectMember[]),
+        api.listShares(projectId).catch(() => [] as Share[]),
+        api.listMembers(projectId).catch(() => [] as ProjectMember[]),
       ]);
       setShares(listShares.filter((share) => !share.revokedAt));
       setMembers(listMembers);
     } catch (error) {
       setLoadError(errorMessage(error));
     }
-  }, [id]);
+  }, [projectId]);
 
   useEffect(() => {
     void load();
@@ -96,7 +101,7 @@ export function ShareManagePage() {
     setCreateError(null);
     setCreating(true);
     try {
-      const created = await api.createShare(id, {
+      const created = await api.createShare(projectId, {
         role,
         expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
       });
@@ -113,7 +118,7 @@ export function ShareManagePage() {
 
   const handleRevoke = async (share: Share): Promise<void> => {
     try {
-      await api.revokeShare(id, share.id);
+      await api.revokeShare(projectId, share.id);
       setShares((previous) => previous.filter((item) => item.id !== share.id));
       push('Partage révoqué — les connexions concernées sont coupées.', 'success');
     } catch (error) {
@@ -141,7 +146,7 @@ export function ShareManagePage() {
     setMemberError(null);
     setAddingMember(true);
     try {
-      const member = await api.addMember(id, { email: newEmail.trim(), role: newRole });
+      const member = await api.addMember(projectId, { email: newEmail.trim(), role: newRole });
       setMembers((previous) => [...previous, member]);
       setNewEmail('');
       setNewRole('read');
@@ -154,7 +159,7 @@ export function ShareManagePage() {
 
   const handleRoleChange = async (member: ProjectMember, role: MemberRole): Promise<void> => {
     try {
-      const updated = await api.setMemberRole(id, member.userId, role);
+      const updated = await api.setMemberRole(projectId, member.userId, role);
       setMembers((previous) => previous.map((item) => (item.userId === updated.userId ? updated : item)));
     } catch (error) {
       push(errorMessage(error));
@@ -168,7 +173,7 @@ export function ShareManagePage() {
     }
     setRemovingId(member.userId);
     try {
-      await api.removeMember(id, member.userId);
+      await api.removeMember(projectId, member.userId);
       setMembers((previous) => previous.filter((item) => item.userId !== member.userId));
       push('Membre retiré.', 'success');
     } catch (error) {
@@ -189,7 +194,7 @@ export function ShareManagePage() {
     }
     setTransferringId(member.userId);
     try {
-      await api.transferProject(id, member.userId);
+      await api.transferProject(projectId, member.userId);
       push('Propriété transférée — rechargement…', 'success');
       await load();
     } catch (error) {
@@ -205,7 +210,7 @@ export function ShareManagePage() {
     }
     setLeaving(true);
     try {
-      await api.leaveProject(id);
+      await api.leaveProject(projectId);
       push('Vous avez quitté le projet.', 'success');
       window.location.assign('/dashboard');
     } catch (error) {
@@ -216,29 +221,25 @@ export function ShareManagePage() {
 
   if (loadError) {
     return (
-      <main className="nb-page">
+      <>
         <ErrorNotice message={loadError} />
-        <Link to="/dashboard" className="nb-btn" style={{ marginTop: '0.75rem' }}>
+        <Link to="/dashboard" className="nb-btn" style={{ marginTop: '0.75rem', display: 'inline-block' }}>
           Retour au tableau de bord
         </Link>
-      </main>
+      </>
     );
   }
 
   if (!project) {
-    return (
-      <main className="nb-page">
-        <Spinner label="Chargement" />
-      </main>
-    );
+    return <Spinner label="Chargement" />;
   }
 
   return (
-    <main className="nb-page">
+    <>
       <div className="nb-row" style={{ marginBottom: '1rem' }}>
-        <h1 style={{ margin: 0 }} data-testid="share-page-title">
+        <h2 style={{ margin: 0 }} data-testid="share-panel-title">
           Partages — {project.name}
-        </h1>
+        </h2>
         <span className="nb-spacer" style={{ flex: 1 }} />
         {!isOwner ? (
           <Button small disabled={leaving} onClick={() => void handleLeave()} data-testid="share-leave">
@@ -427,6 +428,19 @@ export function ShareManagePage() {
           </p>
         </section>
       )}
+    </>
+  );
+}
+
+/**
+ * Page /share/:id — lien PROFOND conservé (partage d'URL) ; la gestion vit
+ * désormais aussi dans le drawer de la page document (ShareDrawer).
+ */
+export function ShareManagePage() {
+  const { id = '' } = useParams<{ id: string }>();
+  return (
+    <main className="nb-page">
+      <SharePanel projectId={id} />
     </main>
   );
 }
