@@ -1,7 +1,7 @@
 {
   "name": "@notebook/e2e",
   "private": true,
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Parcours utilisateur E2E (Playwright, chromium) contre la stack docker compose.",
   "type": "module",
   "scripts": {

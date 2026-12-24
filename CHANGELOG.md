@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.3 — 2026-12-24
 
 - **Version et dépôt GitHub affichés discrètement** — un tampon atténué
   (`v<version>`, pleine opacité au survol) avec lien vers le dépôt GitHub
