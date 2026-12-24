@@ -784,3 +784,28 @@ de code (vérifié en e2e : `.cm-lintRange` sur ``` autour du bloc).
   (`enabledOnly`/`disabledCategories`) — briderait TOUTE la vérification
   de la prose (majuscules, ponctuation…) pour un bruit cantonné aux
   lignes vidées ; le filtrage chirurgical ne touche que ce bruit.
+
+### D35 — Mathématiques TeX exclues de la vérification orthographique (2026-12-24)
+
+Exigence : « pas de linter dans les codes de math également » —
+`$$\n\int_{0}^{\infty}…\n$$ et $E = mc^2$` était signalé par LT.
+Constat : lezer-markdown ne possède AUCUN nœud math (les `$` restent du
+texte brut dans un paragraphe — arbre vérifié), donc la même mécanique
+que les images : REGEX dans `strippedRanges`, vidage en espaces avant
+l'envoi à LT (D22), filtrage des matches sur du vidé (D34).
+
+Règles `MATH_RE`, calées sur pandoc 3.14 (`tex_math_dollars`, activé par
+défaut — chaque cas vérifié contre `pandoc -f markdown -t native`) :
+- display `$$…$$` : contenu quelconque, multi-lignes (« a $$ b $$ c »,
+  « $$\nx\n$$ » et « $$x$$ y » sont du math display pour pandoc) ;
+- inline `$…$` : non-espace à droite de l'ouverture ; clôture avec
+  non-espace à gauche ET suivi d'aucun chiffre (règle devise :
+  « $50 et $60 », « x$50y$60z » ne sont PAS du math) ; saut de ligne
+  simple toléré (`$x\nb$c` = math) mais ligne vide bloquée
+  (`(?!\n\n)` — « a $x\n\nb$ » n'est pas du math) ; `\$` échappé
+  n'ouvre pas.
+- Les régions math sont fusionnées avec celles de D22 (une image ou un
+  `$` dans un bloc code ne double pas les plages).
+- Alternative écartée : étendre le parseur (extension lezer math) —
+  utile seulement pour la coloration ; le vidage regex suffit au linter
+  et reste cohérent avec le traitement des images.

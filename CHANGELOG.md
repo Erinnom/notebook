@@ -2,6 +2,14 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **LanguageTool n'examine plus les mathématiques** — les formules TeX
+  (`$E = mc^2$` en ligne, `$$…$$` en display multi-lignes) sont vidées
+  avant l'envoi à LT, comme le code et les images (D22). Règles calées
+  sur pandoc : la devise (« $50 et $60 ») n'est pas prise pour du math ;
+  la prose fautive autour des formules reste signalée.
+
 ## 1.1.4 — 2026-12-24
 
 - **LanguageTool ne signale plus le code** — les blocs de code, le code
