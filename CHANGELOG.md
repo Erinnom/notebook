@@ -2,6 +2,12 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **La structure des tableaux n'est plus soulignée** — la ligne de
+  séparation des tableaux pipe (`|:---|:---|---:|`) n'est plus fournie à
+  LanguageTool ; en-têtes, cellules et légende restent vérifiés (D37).
+
 ## 1.1.6 — 2026-12-24
 
 - **Les marqueurs des divs pandoc (`::: note`, `:::`) ne sont plus

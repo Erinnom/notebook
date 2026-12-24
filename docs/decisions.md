@@ -830,3 +830,22 @@ en milieu de ligne n'est pas un marqueur. Les régions sont fusionnées
 avec celles de D22/D35 (un `:::` dans un bloc code ne double pas les
 plages). Alternative écartée : vider le div ENTIER (ouverture à clôture)
 — avalerait la prose à corriger, contrairement à l'exigence.
+
+### D37 — Ligne de séparation des tableaux pipe exclue de la vérification (2026-12-24)
+
+Exigence : « il y a du soulignage qui est normal dans la structure d'un
+tableau ». Sonde e2e sur la table de la capture (`| Outil | Usage |
+Licence | Note |` / `|:---|:---|:---|---:|` / 3 lignes de cellules) :
+matches LT = « |: » ×3 et « -: » ×1 sur la LIGNE DE SÉPARATION (règle
+française « les deux-points sont précédés d'une espace insécable ») plus
+Nmap/NPSL/Ghidra (mots inconnus, CONTENU — légitimes et conservés).
+Constat : lezer-markdown n'a pas de nœud table pipe → regex par ligne
+`DELIM_ROW_RE` = ligne composée uniquement de pipes, tirets et
+deux-points d'alignement (`|:---|---:|`, `:---:`, `| --- |`), avec au
+plus un pipe de bordage ; une ligne de tirets pure (titre setext `---`)
+matche aussi — inertes pour LT, vidage sans danger ; une liste `- item`
+ne matche pas (texte après le tiret). SEULE la ligne de séparation est
+vidée en espaces : en-têtes, cellules et caption (`: Exemple…`) restent
+fournis à LT, conformément à l'exigence « le contenu doit subir la
+correction ». Régions fusionnées avec D22/D35/D36. Alternative écartée :
+vider le tableau entier — avalerait les cellules à corriger.
