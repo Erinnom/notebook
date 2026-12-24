@@ -28,7 +28,7 @@ import { authenticateFromToken } from "../auth/sessions.js";
 import { tokenHash, colorFromId } from "../lib/ids.js";
 import { sanitizePseudo } from "../lib/sanitize.js";
 import { getDocument, storeDocumentState } from "../db/queries/documents.js";
-import { findMembership } from "../db/queries/members.js";
+import { resolveProjectRole } from "../db/queries/members.js";
 import {
   findActiveShareForDocument,
   findShareByTokenHash,
@@ -184,18 +184,22 @@ export function createCollab(deps: CollabDeps): CollabRuntime {
       };
     }
 
-    // D26 : membre du projet du document — rôle read | write | manage
-    // (manage ≡ write pour la collaboration ; la propriété reste implicite).
+    // D26/D28 (bug 2026-12-24) : rôle EFFECTIF sur le projet du document —
+    // le PROPRIÉTAIRE du projet (jamais « membre » de son propre projet, D26)
+    // y accédait en 4403 sur un document créé par un membre, alors que REST
+    // accorde déjà `myRole: owner`. `resolveProjectRole` couvre owner implicite
+    // + adhésion (manage ≡ write pour la collaboration).
     if (document.project_id) {
-      const memberRole = await findMembership(pool, session.user_id, document.project_id);
-      if (memberRole) {
-        payload.connectionConfig.readOnly = memberRole === "read";
+      const projectRole = await resolveProjectRole(pool, session.user_id, document.project_id);
+      if (projectRole) {
+        payload.connectionConfig.readOnly = projectRole === "read";
         return {
           kind: "user",
           userId: session.user_id,
           actorPseudo: session.pseudo,
           documentId: payload.documentName,
-          role: memberRole === "read" ? "read" : "write",
+          role:
+            projectRole === "owner" ? "owner" : projectRole === "read" ? "read" : "write",
           expiresAt: session.expires_at,
         };
       }

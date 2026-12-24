@@ -338,6 +338,46 @@ describe("collaboration WS /collab", () => {
     writeWs.close();
   });
 
+  it("bug 2026-12-24 : le PROPRIÉTAIRE du projet ouvre un document créé par un membre (read-write)", async () => {
+    // Le propriétaire n'est JAMAIS un membre (D26) : `findMembership` ne le
+    // couvrait pas → 4403 sur la connexion collab d'un document créé par un
+    // membre, alors que REST accorde déjà `myRole: owner` (D28). La connexion
+    // WS doit passer par le rôle EFFECTIF du projet (resolveProjectRole).
+    const iso = await createIsolatedDoc("Projet membre D26 bis");
+    const bobSession = await registerSession(app, "bob2@test.local", "bob2-password-12", "BobDeux");
+    const add = await apiCall(app, "POST", `/api/projects/${iso.projectId}/members`, {
+      session: alice,
+      body: { email: "bob2@test.local", role: "write" },
+    });
+    expect(add.statusCode).toBe(201);
+
+    // Bob (membre write) crée un document DANS le projet d'Alice.
+    const created = await apiCall(app, "POST", "/api/documents", {
+      session: bobSession,
+      body: { title: "Doc de Bob", projectId: iso.projectId },
+    });
+    expect(created.statusCode).toBe(201);
+    const memberDocId = created.json().id as string;
+
+    // Alice (propriétaire du projet, PAS du document) : authentifiée, read-write.
+    const ownerWs = await rawConnect("/collab", alice.cookie);
+    ownerWs.send(authFrame(memberDocId, ""));
+    const ownerFrame = await waitAuth(ownerWs);
+    expect(ownerFrame.authType).toBe(2);
+    expect(ownerFrame.text).toBe("read-write");
+    ownerWs.close();
+
+    // Et la convergence temps réel fonctionne dans les deux sens.
+    const aliceConn = connectUser(alice.cookie, memberDocId);
+    const bobConn = connectUser(bobSession.cookie, memberDocId);
+    await synced(aliceConn);
+    await synced(bobConn);
+    aliceConn.ydoc.getText("default").insert(0, "EDIT OWNER\n");
+    await until(() => bobConn.ydoc.getText("default").toString().startsWith("EDIT OWNER"), Boolean, 10_000);
+    aliceConn.provider.destroy();
+    bobConn.provider.destroy();
+  });
+
   it("D17 : le même jeton ouvre un AUTRE document du projet ; hors projet → 4403", async () => {
     const iso = await createIsolatedDoc("Projet D17");
     const share = await createShare(iso.docId, "read");
