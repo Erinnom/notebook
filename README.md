@@ -1,6 +1,6 @@
 # Notebook
 
-**Version actuelle : V1.1.3** — voir `CHANGELOG.md`.
+**Version actuelle : V1.1.4** — voir `CHANGELOG.md`.
 
 Éditeur de documents collaboratif, auto-hébergeable, orienté Markdown.
 Un owner crée un document, partage un lien (lecture ou écriture), les invités

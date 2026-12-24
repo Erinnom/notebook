@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.4 — 2026-12-24
 
 - **LanguageTool ne signale plus le code** — les blocs de code, le code
   inline et les images étaient déjà vidés avant l'envoi à LT (D22), mais
