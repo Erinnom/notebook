@@ -8,9 +8,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import type { EditorView } from '@codemirror/view';
+import { forEachDiagnostic } from '@codemirror/lint';
+import { EditorView } from '@codemirror/view';
 
-import { stripForSpellcheck, toDiagnostics } from '../src/editor/spellcheck';
+import {
+  isBlankedMatch,
+  spellcheckLinter,
+  stripForSpellcheck,
+  strippedRanges,
+  toDiagnostics,
+} from '../src/editor/spellcheck';
+import { markdownExtensions } from '../src/editor/markdown';
 import type { SpellcheckResponse } from '../src/api/types';
 
 const viewStub = () => ({ dispatch: vi.fn() }) as unknown as EditorView & {
@@ -161,5 +169,103 @@ describe('stripForSpellcheck (code et images non fournis à LT — D22)', () => 
     expect(out).toHaveLength(doc.length);
     expect(out.startsWith('avant')).toBe(true);
     expect(out.endsWith('apres')).toBe(true);
+  });
+});
+
+describe('strippedRanges (régions d’exclusion en coordonnées originales)', () => {
+  it('code clôturé + image → deux régions fusionnées, coordonnées exactes', () => {
+    // 'Texte.'(0..6) \n\n(6..8) ```js\n(8..14) x\n(14..16) ```(16..19) \n\n(19..21) ![i](i.png)(21..32)
+    const doc = 'Texte.\n\n```js\nx\n```\n\n![i](i.png)';
+    expect(strippedRanges(mdState(doc))).toEqual([[8, 19], [21, 32]]);
+  });
+
+  it('image à lintérieur d’un bloc code → UNE seule région fusionnée', () => {
+    const doc = '```js\n![i](i.png)\n```';
+    expect(strippedRanges(mdState(doc))).toHaveLength(1);
+  });
+
+  it('document sans code ni image → aucune région', () => {
+    expect(strippedRanges(mdState('juste du texte.'))).toEqual([]);
+  });
+
+  it('code inline → région exacte du backtick', () => {
+    const doc = 'texte avec `code` la suite';
+    // `code` = 11..17 (backticks compris).
+    expect(strippedRanges(mdState(doc))).toEqual([[11, 17]]);
+  });
+});
+
+describe('isBlankedMatch (bruit LanguageTool sur les régions vidées)', () => {
+  // 'prose  '(0..7) \n(7) 12 espaces vidés(8..20) \n(20) 'fin'(21..24)
+  const stripped = 'prose  \n            \nfin';
+  const ranges: Array<[number, number]> = [[9, 21]];
+
+  it('match entièrement sur du texte vidé → écarté (true)', () => {
+    expect(isBlankedMatch(stripped, ranges, 10, 20)).toBe(true);
+  });
+
+  it('match de prose pure → conservé (false)', () => {
+    expect(isBlankedMatch(stripped, ranges, 0, 5)).toBe(false);
+  });
+
+  it('match mêlé (prose + région vidée) → conservé (false)', () => {
+    expect(isBlankedMatch(stripped, ranges, 14, 24)).toBe(false);
+  });
+
+  it('match sur espaces de prose sans exclusion croisée → conservé', () => {
+    // Les espaces « prose  » (5..7) ne croisent aucune région.
+    expect(isBlankedMatch(stripped, ranges, 5, 7)).toBe(false);
+  });
+});
+
+describe('spellcheckLinter : filtre les diagnostics tombant sur du vidé', () => {
+  it('ne conserve que les matches de prose (squiggles parasites écartés)', async () => {
+    // 'le chat bonjoure'(0..16) \n\n(16..18) bloc clôturé(18..49) \n\n(49..51) 'apres le text.'(51..65)
+    const doc = 'le chat bonjoure\n\n```\nCaddy TLS reverse proxy\n```\n\napres le text.';
+    const response: SpellcheckResponse = {
+      available: true,
+      language: 'fr',
+      matches: [
+        // Prose : conservés.
+        { from: 3, to: 7, severity: 'error', message: 'Faute : chat', replacements: [] },
+        { from: 8, to: 16, severity: 'error', message: 'Faute : bonjoure', replacements: [] },
+        // Région vidée (bloc clôturé 18..49) : écartés — c'est le bruit
+        // « espace répétée » de LT sur les lignes vidées en espaces.
+        { from: 18, to: 21, severity: 'warning', message: 'Espace répétée', replacements: [] },
+        { from: 40, to: 45, severity: 'warning', message: 'Espace répétée', replacements: [] },
+      ],
+    };
+    const fetchSpellcheck = vi.fn(async (_text: string): Promise<SpellcheckResponse> => response);
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdownExtensions(), spellcheckLinter(fetchSpellcheck)],
+      }),
+    });
+    // Laisser passer le debounce (750 ms) + la résolution de la promesse.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const messages: string[] = [];
+    forEachDiagnostic(view.state, (diagnostic) => messages.push(diagnostic.message));
+    view.destroy();
+    expect(fetchSpellcheck).toHaveBeenCalledTimes(1);
+    expect(messages).toEqual(['Faute : chat', 'Faute : bonjoure']);
+  });
+
+  it('document entièrement vidé → aucun appel LT', async () => {
+    const doc = '```\nCaddy TLS\n```\n';
+    const fetchSpellcheck = vi.fn(async (_text: string): Promise<SpellcheckResponse> => ({
+      available: true,
+      language: 'fr',
+      matches: [],
+    }));
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdownExtensions(), spellcheckLinter(fetchSpellcheck)],
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    view.destroy();
+    expect(fetchSpellcheck).not.toHaveBeenCalled();
   });
 });
