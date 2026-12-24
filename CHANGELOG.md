@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.5 — 2026-12-24
 
 - **LanguageTool n'examine plus les mathématiques** — les formules TeX
   (`$E = mc^2$` en ligne, `$$…$$` en display multi-lignes) sont vidées
