@@ -2,6 +2,15 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **LanguageTool ne signale plus le code** — les blocs de code, le code
+  inline et les images étaient déjà vidés avant l'envoi à LT (D22), mais
+  les règles de style de LT (« espace répétée »…) se déclenchaient sur
+  ces lignes vidées en espaces : squiggles parasites sur les clôtures.
+  Les diagnostics qui ne retombent que sur du texte vidé sont désormais
+  écartés — la prose fautive reste signalée.
+
 ## 1.1.3 — 2026-12-24
 
 - **Version et dépôt GitHub affichés discrètement** — un tampon atténué

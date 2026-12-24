@@ -758,3 +758,29 @@ jamais sans action manuelle.
   connexion) — plus de code serveur (hook store + diffusion), et le contenu
   déjà synchronisé ne suffit pas : il faut la liste des DOCUMENTS, hors
   portée du document ouvert. Le polling 10 s reste invisible en usage.
+
+### D34 — Filtrage des diagnostics LT tombant sur du code vidé (2026-12-24)
+
+Exigence : « LanguageTool essaie de corriger du code, il ne faut pas ».
+Constat : l'exclusion D22 (vidage du code/inline/images avant l'envoi à
+LT) fonctionnait — le CONTENU du code n'était jamais vérifié — mais les
+règles de style de LT (« espace répétée »…) se déclenchaient sur les
+lignes vidées en espaces : squiggles parasites sur les clôtures de blocs
+de code (vérifié en e2e : `.cm-lintRange` sur ``` autour du bloc).
+
+- `strippedRanges(state)` : régions fusionnées (code clôturé/indenté,
+  inline, images) en coordonnées du document ORIGINAL — extraites de
+  `stripForSpellcheck` (qui les réutilise) pour éviter une double
+  itération de l'arbre lezer avec des logiques divergentes.
+- `isBlankedMatch(stripped, ranges, from, to)` : un match est ÉCARTÉ si
+  il intersecte une région vidée ET que le texte fourni à LT (vidé) ne
+  contient rien de visible sur [from, to). Un match de prose (même
+  « espace répétée ») ne croise aucune exclusion → conservé ; un match
+  mêlé prose + vidé → conservé (contient du visible).
+- `spellcheckLinter` : les matches sont filtrés via `isBlankedMatch`
+  avant `toDiagnostics` — aucune modification des offsets (le vidage
+  préserve la longueur, D22).
+- Alternative écartée : désactiver les règles de style de LT
+  (`enabledOnly`/`disabledCategories`) — briderait TOUTE la vérification
+  de la prose (majuscules, ponctuation…) pour un bruit cantonné aux
+  lignes vidées ; le filtrage chirurgical ne touche que ce bruit.
