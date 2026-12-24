@@ -1,7 +1,7 @@
 {
   "name": "@notebook/server",
   "private": true,
-  "version": "1.1.5",
+  "version": "1.1.6",
   "type": "module",
   "description": "Back — API Fastify, comptes, documents, partages, Hocuspocus (BACKEND). Phase 2 : implémentation d'après contracts/.",
   "scripts": {
