@@ -100,17 +100,19 @@ export function authorizationUrl(
   return url.toString();
 }
 
-/** Échange du code contre les jetons (token endpoint, client_secret_post). */
+/** Échange du code contre les jetons (token endpoint, client_secret_post + PKCE). */
 export async function exchangeCode(
   discovery: OidcDiscovery,
   config: OidcClientConfig,
   code: string,
+  codeVerifier: string,
 ): Promise<{ idToken: string; accessToken?: string }> {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
     redirect_uri: config.redirectUri,
     client_id: config.clientId,
+    code_verifier: codeVerifier,
   });
   if (config.clientSecret !== "") body.set("client_secret", config.clientSecret);
 

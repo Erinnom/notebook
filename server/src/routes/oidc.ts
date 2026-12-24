@@ -145,7 +145,7 @@ export async function oidcRoutes(app: FastifyInstance, deps: AppDeps): Promise<v
     let claims: OidcClaims;
     try {
       const discovery = await discover(client.issuerUrl);
-      const tokens = await exchangeCode(discovery, client, query.code);
+      const tokens = await exchangeCode(discovery, client, query.code, cookie.verifier);
       claims = await verifyIdToken(discovery, client, tokens.idToken, cookie.nonce);
       // Email manquant dans l'id_token : repli userinfo (si configuré).
       if (!claims.email && tokens.accessToken) {

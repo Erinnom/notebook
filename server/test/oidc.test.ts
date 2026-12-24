@@ -13,7 +13,7 @@
  * dépendance externe.
  */
 
-import { createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createHash, createSign, generateKeyPairSync, type KeyObject } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -48,6 +48,8 @@ let idpServer: http.Server;
 let idpIdentity: IdpIdentity = { sub: "sub-alice", email: "sso-alice@test.local", name: "SSO Alice" };
 /** Paramètres d'autorisation capturés à la dernière visite /authorize. */
 let capturedAuth: { state: string; nonce: string; codeChallenge: string } | null = null;
+/** Corps du token endpoint de la dernière requête /token (POST). */
+let capturedTokenBody: URLSearchParams | null = null;
 
 function startIdp(): Promise<string> {
   return new Promise((resolve) => {
@@ -85,6 +87,7 @@ function startIdp(): Promise<string> {
         let body = "";
         req.on("data", (chunk) => (body += chunk));
         req.on("end", () => {
+          capturedTokenBody = new URLSearchParams(body);
           const now = Math.floor(Date.now() / 1000);
           const claims = {
             iss: issuer,
@@ -155,6 +158,7 @@ beforeEach(async () => {
   alice = await registerSession(app, "alice@test.local", "alice-password-1", "Alice");
   idpIdentity = { sub: "sub-alice", email: "sso-alice@test.local", name: "SSO Alice" };
   capturedAuth = null;
+  capturedTokenBody = null;
 });
 
 /** En-tête(s) Set-Cookie normalisés en liste. */
@@ -300,5 +304,23 @@ describe("SSO OIDC (D25)", () => {
     });
     expect(res.statusCode).toBe(302);
     expect(res.headers.location).toBe("/doc/abc");
+  });
+
+  it("échange de code : le verifier PKCE et le client_secret atteignent le token endpoint", async () => {
+    const res = await runOidcFlow();
+    expect(res.statusCode).toBe(302);
+
+    expect(capturedTokenBody).not.toBeNull();
+    expect(capturedTokenBody!.get("grant_type")).toBe("authorization_code");
+    expect(capturedTokenBody!.get("client_id")).toBe(CLIENT_ID);
+
+    // PKCE : le verifier envoyé doit correspondre au challenge S256 de /authorize.
+    const verifier = capturedTokenBody!.get("code_verifier");
+    expect(verifier).toBeTruthy();
+    const expectedChallenge = createHash("sha256").update(verifier!).digest("base64url");
+    expect(capturedAuth!.codeChallenge).toBe(expectedChallenge);
+
+    // client_secret_post : le secret est transmis quand il est configuré.
+    expect(capturedTokenBody!.get("client_secret")).toBe(CLIENT_SECRET);
   });
 });
