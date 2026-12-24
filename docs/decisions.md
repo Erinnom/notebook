@@ -809,3 +809,24 @@ défaut — chaque cas vérifié contre `pandoc -f markdown -t native`) :
 - Alternative écartée : étendre le parseur (extension lezer math) —
   utile seulement pour la coloration ; le vidage regex suffit au linter
   et reste cohérent avec le traitement des images.
+
+### D36 — Lignes de marqueur des divs pandoc `:::` exclues de la vérification (2026-12-24)
+
+Exigence : « les blocks `::: xxxx` / `:::` sont aussi soulignés alors
+qu'il ne devrait pas, le texte à l'intérieur lui doit subir la correction
+orthographique ». Constat e2e : les `::` des marqueurs déclenchaient la
+règle française de LT « les deux-points sont précédés d'une espace
+insécable » → squiggles sur les lignes `::: note` et `:::` ; le contenu
+du div, lui, était déjà et doit rester vérifié (`bonjoure` signalé).
+
+Constat : lezer-markdown n'a AUCUN nœud div (arbre vérifié : `::: note`
+et la clôture restent des Paragraphs) → même mécanique que D22/D35 :
+regex par ligne `DIV_FENCE_RE` = `^ {0,3}:::+[^\n]*` (3+ deux-points en
+début de ligne, jusqu'à 3 espaces d'indentation CommonMark, classe ou
+attributs après les colons inclus). SEULES les lignes de marqueur sont
+vidées en espaces ; le CONTENU du div continue d'être fourni à LT.
+`:::: danger` (4+ colons) et ` ::: note` indenté sont couverts ; un `:::`
+en milieu de ligne n'est pas un marqueur. Les régions sont fusionnées
+avec celles de D22/D35 (un `:::` dans un bloc code ne double pas les
+plages). Alternative écartée : vider le div ENTIER (ouverture à clôture)
+— avalerait la prose à corriger, contrairement à l'exigence.

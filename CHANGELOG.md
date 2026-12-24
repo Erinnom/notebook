@@ -2,6 +2,13 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **Les marqueurs des divs pandoc (`::: note`, `:::`) ne sont plus
+  soulignés** par LanguageTool — seules les lignes de marqueur sont
+  exclues ; le texte à l'intérieur du div continue de subir la correction
+  orthographique (D36).
+
 ## 1.1.5 — 2026-12-24
 
 - **LanguageTool n'examine plus les mathématiques** — les formules TeX
