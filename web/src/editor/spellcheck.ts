@@ -4,10 +4,12 @@
  * ici on les mappe vers des `Diagnostic` CodeMirror : squiggles + tooltips
  * + actions de remplacement rapides (clic sur la suggestion → correction).
  *
- * Exclusions (bug 2026-12-22 D22, mathématiques D35) : les blocs de code,
- * le code inline, les images et les mathématiques TeX (`$…$`, `$$…$$`) ne
- * sont PAS fournis à LanguageTool — vidés en espaces (sauts de ligne
- * préservés) avant l'envoi, offsets inchangés.
+ * Exclusions (bug 2026-12-22 D22, mathématiques D35, divs pandoc D36) :
+ * les blocs de code, le code inline, les images, les mathématiques TeX
+ * (`$…$`, `$$…$$`) et les LIGNES DE MARQUEUR des divs pandoc (`::: note`,
+ * clôture `:::`) ne sont PAS fournis à LanguageTool — vidées en espaces
+ * (sauts de ligne préservés) avant l'envoi, offsets inchangés. Le CONTENU
+ * des divs, lui, reste vérifié.
  *
  * Dégradation gracieuse : `available: false` (ou erreur réseau) → aucun
  * diagnostic, l'édition continue sans bruit.
@@ -69,15 +71,28 @@ const IMAGE_RE = /!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?|<img\b[^>]*>/gi;
 const MATH_RE =
   /\$\$[\s\S]+?\$\$|(?<!\\)(?<!\$)\$(?!\s)(?:(?!\n\n)[^$\\]|\\[\s\S])+?(?<!\s)\$(?!\d)/g;
 
+/**
+ * Marqueurs de « fenced divs » pandoc : lignes commençant par 3 deux-points
+ * ou plus (`::: note`, `::: {.info}`, `:::: danger`, clôture `:::`), avec
+ * jusqu'à 3 espaces d'indentation (blocs CommonMark). SEULS les marqueurs
+ * sont exclus — le CONTENU du div reste vérifié orthographiquement. Sans
+ * cette exclusion, les `::` des marqueurs déclenchaient la règle française
+ * « les deux-points sont précédés d'une espace insécable » → squiggles sur
+ * les lignes `:::`. Lezer-markdown n'a aucun nœud div (les lignes restent
+ * des paragraphes — arbre vérifié) → regex par ligne, comme images/maths.
+ */
+const DIV_FENCE_RE = /^ {0,3}:::+[^\n]*/gm;
+
 /** Nœuds lezer-markdown = « code » exclu de la vérification. */
 const CODE_NODES = new Set(['FencedCode', 'CodeBlock', 'InlineCode']);
 
 /**
- * Régions fusionnées excluses de la vérification (code clôturé/indenté,
- * inline, images) — coordonnées du document ORIGINAL. Utilisées par
- * `isBlankedMatch` pour écarter les diagnostics LanguageTool qui ne retombent
- * que sur du texte vidé (bruit : la règle « espace répété » de LT se déclenche
- * sur les lignes vidées en espaces, squiggles parasites sur les clôtures).
+ * Régions fusionnées exclues de la vérification (code clôturé/indenté,
+ * inline, images, maths, lignes de marqueur des divs `:::`) — coordonnées
+ * du document ORIGINAL. Utilisées par `isBlankedMatch` pour écarter les
+ * diagnostics LanguageTool qui ne retombent que sur du texte vidé (bruit :
+ * la règle « espace répété » de LT se déclenche sur les lignes vidées en
+ * espaces, squiggles parasites sur les clôtures).
  */
 export function strippedRanges(state: EditorState): Array<[number, number]> {
   const text = state.doc.toString();
@@ -94,6 +109,9 @@ export function strippedRanges(state: EditorState): Array<[number, number]> {
     ranges.push([match.index, match.index + match[0].length]);
   }
   for (const match of text.matchAll(MATH_RE)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  for (const match of text.matchAll(DIV_FENCE_RE)) {
     ranges.push([match.index, match.index + match[0].length]);
   }
   if (ranges.length === 0) return [];
@@ -125,7 +143,8 @@ export function isBlankedMatch(
 
 /**
  * Retire du texte FOURNI À LANGUAGE TOOL les blocs de code (clôturés et
- * indentés), le code inline, les images et les mathématiques TeX (D22/D35).
+ * indentés), le code inline, les images, les mathématiques TeX et les lignes
+ * de marqueur des divs pandoc `:::` (D22/D35/D36).
  *
  * Méthode : le VIDAGE — chaque caractère exclu devient un espace (les
  * `\n` sont préservés pour que LT garde la structure paragraphique).
@@ -136,9 +155,10 @@ export function isBlankedMatch(
  * Détection du code = ARBRE DE SYNTAXE lezer (déjà parseur de l'éditeur,
  * `markdownExtensions()` toujours présent) : CommonMark exact — clôtures
  * avec info, clôture plus longue que l'ouverture, blocs indentés en
- * contexte (liste, paragraphe). Images et mathématiques = regex (lezer
- * n'a ni nœud Image ni nœud math). Les chevauchements (image ou math à
- * l'intérieur d'un bloc code) sont fusionnés avant le vidage.
+ * contexte (liste, paragraphe). Images, mathématiques et marqueurs `:::` =
+ * regex (lezer n'a ni nœud Image, ni nœud math, ni nœud div). Les
+ * chevauchements (image, math ou `:::` dans un bloc code) sont fusionnés
+ * avant le vidage.
  */
 export function stripForSpellcheck(state: EditorState): string {
   const text = state.doc.toString();

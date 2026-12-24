@@ -348,3 +348,73 @@ describe('mathématiques TeX exclues de la vérification (D35)', () => {
     expect(fetchSpellcheck).not.toHaveBeenCalled();
   });
 });
+
+describe('marqueurs de divs pandoc ::: exclus (D36), contenu conservé', () => {
+  it('vide les lignes ::: note / ::: et préserve le contenu (exemple utilisateur)', () => {
+    const doc = 'Avant.\n\n::: note\nle chat bonjoure dans le callout\n:::\n\nApres.';
+    const out = stripForSpellcheck(mdState(doc));
+    expect(out).toHaveLength(doc.length);
+    // Marqueurs vidés (espaces uniquement) : "::: note" = 8..16, ":::" = 50..53.
+    expect(out.slice(8, 16)).toMatch(/^[ ]+$/);
+    expect(out.slice(50, 53)).toMatch(/^[ ]+$/);
+    // Contenu et prose conservés.
+    expect(out).toContain('le chat bonjoure dans le callout');
+    expect(out).toContain('Avant.');
+    expect(out).toContain('Apres.');
+    expect(out).not.toContain(':::');
+  });
+
+  it('attributs {.info} et clôture seule : lignes de marqueur vidées', () => {
+    const doc = '::: {.info title="x"}\ncontenu\n:::';
+    const out = stripForSpellcheck(mdState(doc));
+    expect(out).toHaveLength(doc.length);
+    const lines = out.split('\n');
+    expect(lines[0]).toMatch(/^ +$/); // marqueur d'ouverture vidé
+    expect(lines[1]).toBe('contenu'); // contenu conservé
+    expect(lines[2]).toMatch(/^ +$/); // clôture vidée
+  });
+
+  it('plus de deux-points (:::: danger) et indentation ≤ 3 : marqueurs', () => {
+    const doc = ':::: danger\nalerte\n::::\n\n- liste\n ::: note\n inside\n :::';
+    const out = stripForSpellcheck(mdState(doc));
+    expect(out).not.toContain('::');
+    expect(out).toContain('alerte');
+    expect(out).toContain('liste');
+    expect(out).toContain('inside');
+  });
+
+  it('« ::: » en milieu de ligne n’est PAS un marqueur', () => {
+    const doc = 'ratio 3:::4 et texte :::';
+    // La ligne ne commence pas par ::: → aucun vidage.
+    expect(stripForSpellcheck(mdState(doc))).toBe(doc);
+  });
+
+  it('marqueur ::: dans un bloc code : une seule région fusionnée', () => {
+    const doc = 'avant\n\n```\n::: note\n```\n\n::: tip\nvrai div\n:::';
+    // Bloc code (3..18) + marqueurs du div (21..30 et 38..41) : le ::: du
+    // code fusionne avec rien (isolé), les deux marqueurs du div sont deux
+    // régions distinctes → 3 régions au total.
+    expect(strippedRanges(mdState(doc))).toHaveLength(3);
+  });
+
+  it('div avec faute dans le contenu : la faute reste dans le texte envoyé', async () => {
+    const doc = '::: note\nle chat bonjoure\n:::';
+    let sent = '';
+    const fetchSpellcheck = vi.fn(async (text: string): Promise<SpellcheckResponse> => {
+      sent = text;
+      return { available: true, language: 'fr', matches: [] };
+    });
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdownExtensions(), spellcheckLinter(fetchSpellcheck)],
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    view.destroy();
+    expect(fetchSpellcheck).toHaveBeenCalled();
+    // Marqueurs vidés, contenu intact.
+    expect(sent).not.toContain(':::');
+    expect(sent).toContain('le chat bonjoure');
+  });
+});
