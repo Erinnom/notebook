@@ -17,6 +17,11 @@ export interface DocumentRow {
   created_at: Date;
   updated_at: Date;
   deleted_at: Date | null;
+  /** Rôle EFFECTIF de l'appelant sur ce document (`owner` implicite, sinon le
+   *  rôle membre du projet) — renseigné seulement quand `userId` est fourni à
+   *  `getDocument` (bug d'accès 2026-12-24 : un membre « write » voyait un
+   *  document en lecture seule parce que le front comparait ownerId seul). */
+  my_role?: string | null;
 }
 
 export interface DocumentMetaRow {
@@ -58,9 +63,11 @@ export async function createDocument(
 export async function listDocuments(pool: Pool, ownerId: string, opts: ListOptions): Promise<{ items: DocumentMetaRow[]; nextCursor: string | null }> {
   const params: unknown[] = [ownerId];
   // Visibles : les documents possédés + ceux des projets où l'utilisateur est
-  // membre (décision D26 — adhésion au projet, tous ses documents).
+  // membre + ceux des projets qu'il POSSÈDE (bug 2026-12-24 : un document créé
+  // par un membre dans le projet du propriétaire lui restait invisible — le
+  // propriétaire n'est pas « membre » de son propre projet).
   let where =
-    "d.deleted_at IS NULL AND (d.owner_id = $1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = d.project_id AND m.user_id = $1))";
+    "d.deleted_at IS NULL AND (d.owner_id = $1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = d.project_id AND m.user_id = $1) OR EXISTS (SELECT 1 FROM projects p WHERE p.owner_id = $1 AND p.id = d.project_id))";
   if (opts.q) {
     params.push(`%${opts.q}%`);
     where += ` AND (d.title ILIKE $${params.length} OR d.content_md ILIKE $${params.length})`;
@@ -108,16 +115,31 @@ export function decodeCursor(cursor: string): { t: Date; id: string } | null {
 }
 
 /** Document non supprimé, avec le nombre de partages actifs DE SON PROJET
- *  (le partage porte sur le projet — décision D17). */
-export async function getDocument(pool: Pool, id: string): Promise<(DocumentRow & { share_count: number }) | null> {
-  const { rows } = await pool.query<DocumentRow & { share_count: string }>(
+ *  (le partage porte sur le projet — décision D17) et, si `userId` est fourni,
+ *  son rôle EFFECTIF (`my_role` : owner implicite ou rôle membre — bug
+ *  d'accès 2026-12-24 : un membre « write » voyait le document en lecture
+ *  seule parce que le front comparait `ownerId` seul). */
+export async function getDocument(
+  pool: Pool,
+  id: string,
+  userId?: string,
+): Promise<(DocumentRow & { share_count: number }) | null> {
+  const { rows } = await pool.query<DocumentRow & { share_count: string; my_role: string | null }>(
     `SELECT d.id, d.owner_id, d.title, d.project_id, d.yjs_state, d.content_md, d.latest_pdf_job_id,
             d.created_at, d.updated_at, d.deleted_at,
             (SELECT count(*)::text FROM shares s
-              WHERE s.project_id = d.project_id AND s.revoked_at IS NULL) AS share_count
+              WHERE s.project_id = d.project_id AND s.revoked_at IS NULL) AS share_count,
+            CASE
+              WHEN $2::uuid IS NOT NULL AND (d.owner_id = $2::uuid OR p.owner_id = $2::uuid) THEN 'owner'
+              WHEN m.role IS NOT NULL THEN m.role
+              ELSE NULL
+            END AS my_role
       FROM documents d
+      LEFT JOIN projects p ON p.id = d.project_id
+      LEFT JOIN project_members m
+        ON m.project_id = d.project_id AND m.user_id = $2::uuid
      WHERE d.id = $1 AND d.deleted_at IS NULL`,
-    [id],
+    [id, userId ?? null],
   );
   const row = rows[0];
   if (!row) return null;

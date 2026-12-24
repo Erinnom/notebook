@@ -16,6 +16,7 @@ import {
   countActiveDocuments,
   createDocument,
   decodeCursor,
+  getDocument,
   listDocuments,
   softDeleteDocument,
   updateDocumentFields,
@@ -58,13 +59,25 @@ const ListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-function documentJson(doc: { id: string; title: string; updated_at: Date; owner_id: string; project_id: string | null; latest_pdf_job_id: string | null; share_count?: number }) {
+function documentJson(doc: {
+  id: string;
+  title: string;
+  updated_at: Date;
+  owner_id: string;
+  project_id: string | null;
+  latest_pdf_job_id: string | null;
+  share_count?: number;
+  /** Rôle effectif de l'appelant (getDocument avec userId — bug d'accès
+   *  2026-12-24) ; null quand la requête interne n'a pas de session. */
+  my_role?: string | null;
+}) {
   return {
     id: doc.id,
     title: doc.title,
     updatedAt: doc.updated_at.toISOString(),
     ownerId: doc.owner_id,
     projectId: doc.project_id,
+    myRole: doc.my_role ?? null,
     latestPdfJobId: doc.latest_pdf_job_id,
     shareCount: doc.share_count ?? 0,
   };
@@ -162,7 +175,11 @@ export async function documentRoutes(app: FastifyInstance, deps: AppDeps): Promi
       projectId: body.projectId,
     });
     if (!doc) throw notFound("Document introuvable");
-    return documentJson(doc);
+    // Relecture AVEC le rôle effectif de l'appelant (`myRole`) : la réponse du
+    // PATCH alimente l'état du front (renommage depuis l'arborescence) — sans
+    // elle, `myRole: null` ferait basculer l'éditeur en lecture seule.
+    const fresh = await getDocument(pool, id, user.userId);
+    return documentJson(fresh ?? doc);
   });
 
   /* --------------------------------------------------------- delete */

@@ -3,6 +3,10 @@
  * images pour l'arborescence latérale du SPA) : propriétaire, partage read,
  * partage write, sans auth, jeton d'un autre document. Conteneurs réels
  * (pg + redis) — même fixture que les autres suites.
+ *
+ * Depuis le bug 2026-12-24 le listing est périmètre PROJET (images du document
+ * OUVERT + documents frères) et chaque item porte son `documentId` : les
+ * fixtures utilisent des projets dédiés pour que chaque test reste isolé.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,6 +24,7 @@ import {
 
 interface AssetSummary {
   id: string;
+  documentId?: string;
   filename: string;
   mime: string;
   byteSize: number;
@@ -86,7 +91,7 @@ describe("GET /api/documents/:id/assets", () => {
   }
 
   it("propriétaire → 200 + contenu (tri création croissant, champs du contrat)", async () => {
-    const docId = await createDoc("Doc listing");
+    const { docId } = await createProjectDoc("Projet listing");
     const firstId = await uploadPng(docId, "premiere.png");
     const secondId = await uploadPng(docId, "seconde.png");
 
@@ -101,7 +106,16 @@ describe("GET /api/documents/:id/assets", () => {
       expect(item.byteSize).toBe(PNG_1X1.byteLength);
       expect(typeof item.filename).toBe("string");
       // Champs EXACTS du contrat AssetSummary (ni sha256, ni storage_path).
-      expect(Object.keys(item).sort()).toEqual(["byteSize", "createdAt", "filename", "id", "mime"]);
+      expect(Object.keys(item).sort()).toEqual([
+        "byteSize",
+        "createdAt",
+        "documentId",
+        "filename",
+        "id",
+        "mime",
+      ]);
+      // Images du document ouvert : documentId == document ouvert.
+      expect(item.documentId).toBe(docId);
       expect(new Date(item.createdAt).toISOString()).toBe(item.createdAt);
     }
     // Tri stable : création croissante.
@@ -109,14 +123,16 @@ describe("GET /api/documents/:id/assets", () => {
   });
 
   it("document sans image → 200 + liste vide", async () => {
-    const docId = await createDoc("Doc vide");
+    // Projet dédié : le périmètre projet (bug 2026-12-24) ne doit rien renvoyer
+    // quand le projet ne contient aucune image.
+    const { docId } = await createProjectDoc("Projet vide");
     const res = await apiCall(app, "GET", `/api/documents/${docId}/assets`, { session: alice });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual([]);
   });
 
   it("partage read → 200 (un lecteur voit les images)", async () => {
-    const docId = await createDoc("Doc partagé lecture");
+    const { docId } = await createProjectDoc("Projet partagé lecture");
     await uploadPng(docId, "lecture.png");
     const share = await createShare(docId, "read");
 
@@ -127,10 +143,11 @@ describe("GET /api/documents/:id/assets", () => {
     const items = res.json() as AssetSummary[];
     expect(items).toHaveLength(1);
     expect(items[0]!.filename).toBe("lecture.png");
+    expect(items[0]!.documentId).toBe(docId);
   });
 
   it("partage write → 200", async () => {
-    const docId = await createDoc("Doc partagé écriture");
+    const { docId } = await createProjectDoc("Projet partagé écriture");
     await uploadPng(docId, "ecriture.png");
     const share = await createShare(docId, "write");
 

@@ -35,8 +35,9 @@ import {
   createAsset,
   deleteAsset,
   findAssetById,
-  listAssetsByDocument,
+  listProjectAssets,
   renameAsset,
+  sameProject,
   type AssetRow,
 } from "../db/queries/assets.js";
 import { findActiveShareForTokenAndDocument, touchShareLastUsed } from "../db/queries/shares.js";
@@ -115,11 +116,13 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
 
   /* --------------------------------------------- listing (arborescence SPA) */
   // `GET /api/documents/:id/assets` (openapi : listDocumentAssets) — images
-  // du document, tri stable (création croissante). Gardes : session
-  // propriétaire (404 si étranger, comme GET /api/documents/:id) OU jeton de
-  // partage ACTIF portant sur le PROJET du document (décision D17). Un
-  // lecteur voit les images (l'aperçu les affiche déjà) ; 401 sans session
-  // ni jeton.
+  // du PROJET du document (document ouvert + documents frères, bug
+  // 2026-12-24 : référencer une image d'un autre document), tri stable
+  // (création croissante), chaque item portant son `documentId`. Gardes :
+  // session avec accès au document (404 si étranger, comme GET
+  // /api/documents/:id) OU jeton de partage ACTIF portant sur le PROJET du
+  // document (décision D17). Un lecteur voit les images (l'aperçu les affiche
+  // déjà) ; 401 sans session ni jeton.
   app.get("/api/documents/:id/assets", async (request) => {
     const documentId = routeParams<{ id: string }>(request).id;
     const session = await authenticateFromCookie(pool, config, request);
@@ -136,9 +139,10 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
       if (!share) throw forbidden();
       await touchShareLastUsed(pool, share.id);
     }
-    const assets = await listAssetsByDocument(pool, documentId);
+    const assets = await listProjectAssets(pool, documentId);
     return assets.map((a) => ({
       id: a.id,
+      documentId: a.document_id,
       filename: a.filename,
       mime: a.mime,
       byteSize: a.byte_size,
@@ -201,6 +205,10 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
         await mkdir(path.dirname(full), { recursive: true });
         await writeFile(full, upload.buf);
         const row = await createAsset(pool, {
+          // Id EXPLICITE == id du chemin de stockage (sinon la ligne DB porte
+          // un uuid généré par la base, différent de `storage_path` — le
+          // manifeste de rendu et `asset:<id>` divergeaient).
+          id: assetId,
           documentId,
           filename: sanitizeFilename(upload.filename),
           mime: magic.mime,
@@ -220,14 +228,23 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   // `PATCH /api/documents/:id/assets/:assetId` (openapi : renameAsset) — seul
   // le nom d'AFFICHAGE change : les références markdown (`asset:<id>`) et le
   // chemin de stockage suivent l'id, aucun recalage du document n'est requis.
+  // L'image peut appartenir à un DOCUMENT FRÈRE du même projet (arborescence
+  // projet — bug 2026-12-24) : le garde porte sur le projet, pas sur le
+  // document unique.
   app.patch("/api/documents/:id/assets/:assetId", async (request) => {
     const { id, assetId } = routeParams<{ id: string; assetId: string }>(request);
     await requireAssetWrite(deps, request, id);
+    const asset = await findAssetById(pool, assetId);
+    if (!asset) throw notFound("Image introuvable");
+    if (asset.document_id !== id && !(await sameProject(pool, id, asset.document_id))) {
+      throw notFound("Image introuvable");
+    }
     const body = parse(RenameAssetBody, request.body ?? {});
-    const updated = await renameAsset(pool, assetId, id, sanitizeFilename(body.filename));
+    const updated = await renameAsset(pool, assetId, asset.document_id, sanitizeFilename(body.filename));
     if (!updated) throw notFound("Image introuvable");
     return {
       id: updated.id,
+      documentId: updated.document_id,
       filename: updated.filename,
       mime: updated.mime,
       byteSize: updated.byte_size,
@@ -239,10 +256,16 @@ export async function assetRoutes(app: FastifyInstance, deps: AppDeps): Promise<
   // le fichier sous UPLOADS_DIR est purgé best-effort après la suppression de
   // la ligne (même posture que la cascade projet). Les références markdown
   // existantes cessent de résoudre : l'aperçu rendra une image cassée.
+  // Idem PATCH : une image d'un document FRÈRE du même projet est autorisée.
   app.delete("/api/documents/:id/assets/:assetId", async (request, reply) => {
     const { id, assetId } = routeParams<{ id: string; assetId: string }>(request);
     await requireAssetWrite(deps, request, id);
-    const removed = await deleteAsset(pool, assetId, id);
+    const asset = await findAssetById(pool, assetId);
+    if (!asset) throw notFound("Image introuvable");
+    if (asset.document_id !== id && !(await sameProject(pool, id, asset.document_id))) {
+      throw notFound("Image introuvable");
+    }
+    const removed = await deleteAsset(pool, assetId, asset.document_id);
     if (!removed) throw notFound("Image introuvable");
     const full = path.join(config.UPLOADS_DIR, removed.storage_path.replace(/^uploads\//, ""));
     await rm(full, { force: true }).catch(() => undefined);

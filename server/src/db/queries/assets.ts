@@ -73,16 +73,41 @@ export async function findAssetById(pool: Pool, id: string): Promise<AssetRow | 
   return rows[0] ?? null;
 }
 
-/** Images d'un document, tri stable (création croissante, puis id) —
- *  arborescence latérale du SPA (`GET /api/documents/:id/assets`). */
-export async function listAssetsByDocument(pool: Pool, documentId: string): Promise<AssetRow[]> {
+/** Images du PROJET du document (document ouvert + documents frères du même
+ *  projet — bug 2026-12-24 : « impossibilité de faire référence à un asset
+ *  dans un autre document »). Un document sans projet ne voit que ses propres
+ *  images. Tri stable (création croissante, puis id). */
+export async function listProjectAssets(pool: Pool, documentId: string): Promise<AssetRow[]> {
   const { rows } = await pool.query<AssetRow>(
     `SELECT id, document_id, filename, mime, byte_size, sha256, storage_path, created_at
-       FROM assets WHERE document_id = $1
+       FROM assets
+      WHERE document_id = $1
+         OR document_id IN (
+              SELECT d.id FROM documents d
+               WHERE d.project_id IS NOT NULL
+                 AND d.project_id = (SELECT project_id FROM documents WHERE id = $1)
+           )
       ORDER BY created_at ASC, id ASC`,
     [documentId],
   );
   return rows;
+}
+
+/** Deux documents partagent-ils le même projet (et sont-ils tous deux actifs) ?
+ *  Autorise renommage/suppression d'une image frère depuis la route d'un autre
+ *  document du même projet. */
+export async function sameProject(pool: Pool, documentId: string, otherDocumentId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ ok: string }>(
+    `SELECT '1'::text AS ok
+       FROM documents da
+       JOIN documents db ON db.project_id = da.project_id
+      WHERE da.id = $1 AND db.id = $2
+        AND da.project_id IS NOT NULL
+        AND da.deleted_at IS NULL AND db.deleted_at IS NULL
+      LIMIT 1`,
+    [documentId, otherDocumentId],
+  );
+  return rows.length > 0;
 }
 
 /** Renommage d'une image : seul le nom d'AFFICHAGE change — les références
@@ -113,16 +138,16 @@ export async function deleteAsset(pool: Pool, id: string, documentId: string): P
   return rows[0] ?? null;
 }
 
-/** Manifeste pour le payload RenderJob (`relPath` relatif à UPLOADS_DIR). */
+/** Manifeste pour le payload RenderJob (`relPath` relatif à UPLOADS_DIR) —
+ *  périmètre PROJET (bug 2026-12-24) : les `asset:<id>` référencés depuis un
+ *  document vers une image d'un document frère du même projet résolvent aussi
+ *  (le worker n'a pas de réseau — tout doit tenir dans le payload). */
 export async function listAssetManifest(pool: Pool, documentId: string): Promise<Array<{ id: string; relPath: string; mime: string; byteSize: number }>> {
-  const { rows } = await pool.query<{ id: string; storage_path: string; mime: string; byte_size: string }>(
-    "SELECT id, storage_path, mime, byte_size::text FROM assets WHERE document_id = $1 ORDER BY created_at",
-    [documentId],
-  );
+  const rows = await listProjectAssets(pool, documentId);
   return rows.map((r) => ({
     id: r.id,
     relPath: r.storage_path.replace(/^uploads\//, ""),
     mime: r.mime,
-    byteSize: Number(r.byte_size),
+    byteSize: r.byte_size,
   }));
 }

@@ -83,7 +83,10 @@ export async function requireDocumentAccess(
   documentId: string,
   opts: { minRole?: MemberRole; notFoundIfForeign?: boolean } = {},
 ): Promise<DocumentRow & { share_count: number }> {
-  const doc = await getDocument(deps.pool, documentId);
+  // `userId` fournit le rôle EFFECTIF (`my_role`) sur la ligne retournée —
+  // GET /api/documents/:id l'expose (`myRole`) pour que le front calcule le
+  // vrai droit d'édition (bug d'accès 2026-12-24).
+  const doc = await getDocument(deps.pool, documentId, userId);
   if (!doc) throw notFound("Document introuvable");
   if (doc.owner_id === userId) return doc;
 
