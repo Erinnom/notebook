@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.7 — 2026-12-24
 
 - **La structure des tableaux n'est plus soulignée** — la ligne de
   séparation des tableaux pipe (`|:---|:---|---:|`) n'est plus fournie à
