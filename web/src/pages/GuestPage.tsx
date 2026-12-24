@@ -40,6 +40,7 @@ import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { TreeSidebar, TREE_POLL_MS, useTreeOpen } from '../components/TreeSidebar';
+import { VersionStamp } from '../components/VersionStamp';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -399,6 +400,9 @@ export function GuestPage() {
         <span className="nb-muted" data-testid="connection-status">
           {connection === 'connected' ? 'Connecté' : connection === 'error' ? 'Hors ligne' : 'Connexion…'}
         </span>
+        {/* Version + dépôt GitHub : même tampon discret que la topbar
+            (le bandeau invité est une coque à part, hors AppShell). */}
+        <VersionStamp />
       </div>
       <div className="nb-app-content">
         {/* Page document : même coque que DocPage — la zone remplit l'espace

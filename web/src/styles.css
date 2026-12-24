@@ -289,6 +289,39 @@ textarea,
   flex: 1;
 }
 
+/* Tampon de version + lien dépôt GitHub (exigence 2026-12-24 : DISCRET —
+   n'intercepte ni le scroll ni les contrôles ; pleine opacité au survol/focus). */
+.nb-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  opacity: 0.45;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.nb-stamp:hover,
+.nb-stamp:focus-within {
+  opacity: 1;
+}
+
+.nb-stamp-version {
+  color: var(--nb-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.nb-stamp-repo {
+  display: inline-flex;
+  align-items: center;
+  color: var(--nb-text-muted);
+  text-decoration: none;
+}
+
+.nb-stamp-repo:hover,
+.nb-stamp-repo:focus-visible {
+  color: var(--nb-text);
+}
+
 .nb-page {
   width: 100%;
   max-width: 68rem;

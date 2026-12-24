@@ -136,6 +136,8 @@ describe('GuestPage', () => {
     expect(screen.getByTestId('guest-document-name').textContent).toBe('Doc B');
     // Le bandeau affiche le PROJET (D17), pas un document.
     expect(screen.getByTestId('guest-project-name').textContent).toBe('Projet multipage');
+    // Tampon discret de version + dépôt GitHub présent aussi côté invité.
+    expect(screen.getByTestId('version-stamp').textContent).toContain('v1.1.2');
     window.localStorage.removeItem('nb.tree-open');
     void container;
   });

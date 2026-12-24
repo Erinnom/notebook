@@ -14,6 +14,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { useAuth } from '../auth';
 import { ThemeToggle } from './ThemeToggle';
+import { VersionStamp } from './VersionStamp';
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -64,6 +65,9 @@ export function AppShell() {
             </button>
           </>
         ) : null}
+        {/* Version + dépôt GitHub — en DERNIER position (discrétion :
+            n'intercepte aucun contrôle principal), exigence 2026-12-24. */}
+        <VersionStamp />
       </header>
       {/* Zone de contenu : second enfant flex de la coque — remplit l'espace
           sous le topbar et porte le scroll interne des pages (la coque, elle,

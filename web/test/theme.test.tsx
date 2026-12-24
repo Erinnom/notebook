@@ -161,6 +161,27 @@ describe('AppShell', () => {
     expect(htmlTheme()).toBe('dark');
     expect(button.getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('affiche le tampon discret de version + lien dépôt GitHub dans la topbar', async () => {
+    vi.mocked(api.me).mockResolvedValue(USER);
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<div data-testid="outlet" />} />
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const stamp = await screen.findByTestId('version-stamp');
+    expect(stamp.textContent).toContain('v1.1.2');
+    const link = stamp.querySelector('a');
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toBe('https://github.com/Erinnom/notebook');
+    expect(link?.getAttribute('aria-label')).toMatch(/Dépôt GitHub/);
+  });
 });
 
 describe('MarkdownEditor — thème éditeur', () => {

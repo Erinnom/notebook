@@ -2,6 +2,13 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
+## Non publié
+
+- **Version et dépôt GitHub affichés discrètement** — un tampon atténué
+  (`v<version>`, pleine opacité au survol) avec lien vers le dépôt GitHub
+  apparaît dans la barre supérieure de toutes les pages (AppShell) et dans
+  le bandeau invité. La version est lue depuis `package.json` au build.
+
 ## 1.1.2 — 2026-12-24
 
 - **Collaboration : le propriétaire du projet accède aux documents créés par
