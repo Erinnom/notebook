@@ -4,12 +4,13 @@
  * ici on les mappe vers des `Diagnostic` CodeMirror : squiggles + tooltips
  * + actions de remplacement rapides (clic sur la suggestion → correction).
  *
- * Exclusions (bug 2026-12-22 D22, mathématiques D35, divs pandoc D36) :
- * les blocs de code, le code inline, les images, les mathématiques TeX
- * (`$…$`, `$$…$$`) et les LIGNES DE MARQUEUR des divs pandoc (`::: note`,
- * clôture `:::`) ne sont PAS fournis à LanguageTool — vidées en espaces
- * (sauts de ligne préservés) avant l'envoi, offsets inchangés. Le CONTENU
- * des divs, lui, reste vérifié.
+ * Exclusions (bug 2026-12-22 D22, mathématiques D35, divs pandoc D36,
+ * tableaux D37) : les blocs de code, le code inline, les images, les
+ * mathématiques TeX (`$…$`, `$$…$$`), les LIGNES DE MARQUEUR des divs
+ * pandoc (`::: note`, clôture `:::`) et la LIGNE DE SÉPARATION des
+ * tableaux pipe (`|:---|---:|`) ne sont PAS fournis à LanguageTool —
+ * vidées en espaces (sauts de ligne préservés) avant l'envoi, offsets
+ * inchangés. Le CONTENU des divs et des cellules reste vérifié.
  *
  * Dégradation gracieuse : `available: false` (ou erreur réseau) → aucun
  * diagnostic, l'édition continue sans bruit.
@@ -83,16 +84,30 @@ const MATH_RE =
  */
 const DIV_FENCE_RE = /^ {0,3}:::+[^\n]*/gm;
 
+/**
+ * Ligne de SÉPARATION des tableaux GFM/pandoc (`|:---|:---|---:|`,
+ * `|---|`, `:---:` …) : uniquement des pipes, tirets et deux-points
+ * d'alignement, avec au plus un pipe de bordage. Sans exclusion, les
+ * `:` des alignements déclenchaient la règle française « les deux-points
+ * sont précédés d'une espace insécable » → squiggles sur la ligne de
+ * séparations. Le CONTENU des cellules reste vérifié (seule la structure
+ * est exclue). Lezer-markdown n'a pas de nœud table pipe → regex par
+ * ligne. Une ligne de tirets pure (titre setext `---`) matche aussi :
+ * inertes pour LT, vidage sans danger.
+ */
+const DELIM_ROW_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/gm;
+
 /** Nœuds lezer-markdown = « code » exclu de la vérification. */
 const CODE_NODES = new Set(['FencedCode', 'CodeBlock', 'InlineCode']);
 
 /**
  * Régions fusionnées exclues de la vérification (code clôturé/indenté,
- * inline, images, maths, lignes de marqueur des divs `:::`) — coordonnées
- * du document ORIGINAL. Utilisées par `isBlankedMatch` pour écarter les
- * diagnostics LanguageTool qui ne retombent que sur du texte vidé (bruit :
- * la règle « espace répété » de LT se déclenche sur les lignes vidées en
- * espaces, squiggles parasites sur les clôtures).
+ * inline, images, maths, lignes de marqueur des divs `:::`, ligne de
+ * séparation des tableaux pipe) — coordonnées du document ORIGINAL.
+ * Utilisées par `isBlankedMatch` pour écarter les diagnostics LanguageTool
+ * qui ne retombent que sur du texte vidé (bruit : la règle « espace répété »
+ * de LT se déclenche sur les lignes vidées en espaces, squiggles parasites
+ * sur les clôtures).
  */
 export function strippedRanges(state: EditorState): Array<[number, number]> {
   const text = state.doc.toString();
@@ -112,6 +127,9 @@ export function strippedRanges(state: EditorState): Array<[number, number]> {
     ranges.push([match.index, match.index + match[0].length]);
   }
   for (const match of text.matchAll(DIV_FENCE_RE)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  for (const match of text.matchAll(DELIM_ROW_RE)) {
     ranges.push([match.index, match.index + match[0].length]);
   }
   if (ranges.length === 0) return [];
@@ -155,10 +173,11 @@ export function isBlankedMatch(
  * Détection du code = ARBRE DE SYNTAXE lezer (déjà parseur de l'éditeur,
  * `markdownExtensions()` toujours présent) : CommonMark exact — clôtures
  * avec info, clôture plus longue que l'ouverture, blocs indentés en
- * contexte (liste, paragraphe). Images, mathématiques et marqueurs `:::` =
- * regex (lezer n'a ni nœud Image, ni nœud math, ni nœud div). Les
- * chevauchements (image, math ou `:::` dans un bloc code) sont fusionnés
- * avant le vidage.
+ * contexte (liste, paragraphe). Images, mathématiques, marqueurs `:::` et
+ * ligne de séparation des tableaux = regex (lezer n'a ni nœud Image, ni
+ * nœud math, ni nœud div, ni nœud table pipe). Les chevauchements (image,
+ * math, `:::` ou `|:---|` dans un bloc code) sont fusionnés avant le
+ * vidage.
  */
 export function stripForSpellcheck(state: EditorState): string {
   const text = state.doc.toString();

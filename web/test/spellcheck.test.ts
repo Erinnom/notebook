@@ -418,3 +418,75 @@ describe('marqueurs de divs pandoc ::: exclus (D36), contenu conservé', () => {
     expect(sent).toContain('le chat bonjoure');
   });
 });
+
+describe('ligne de séparation des tableaux pipe exclue (D37), cellules conservées', () => {
+  it('vide |:---|:---|:---|---:| et préserve en-têtes + cellules (capture utilisateur)', () => {
+    const doc =
+      '# Tableaux\n\n| Outil | Usage | Licence | Note |\n|:---|:---|:---|---:|\n' +
+      '| Wireshark | Analyse réseau | GPL | 4,5 |\n| Nmap | Scan de ports | NPSL | 4,8 |\n' +
+      '| Ghidra | Rétro-ingénierie | Apache 2.0 | 4,7 |\n\n' +
+      ': Exemple de tableau avec alignements différents.';
+    const out = stripForSpellcheck(mdState(doc));
+    expect(out).toHaveLength(doc.length);
+    // Ligne de séparation vidée (espaces uniquement).
+    const delimFrom = doc.indexOf('|:---');
+    const delimEnd = doc.indexOf('\n', delimFrom);
+    expect(out.slice(delimFrom, delimEnd)).toMatch(/^[ ]+$/);
+    // Structure des autres lignes conservée (pipes) et contenu intact.
+    expect(out).toContain('| Outil | Usage | Licence | Note |');
+    expect(out).toContain('| Wireshark | Analyse réseau | GPL | 4,5 |');
+    expect(out).toContain(': Exemple de tableau avec alignements différents.');
+  });
+
+  it('alignements centraux et droit, colonne unique : vidés', () => {
+    for (const doc of ['a\n\n| X |\n|:---:|\n| y |', 'a\n\n| X |\n| ---: |\n| y |']) {
+      const out = stripForSpellcheck(mdState(doc));
+      expect(out).not.toContain('-');
+      expect(out).toContain('| X |');
+      expect(out).toContain('| y |');
+    }
+  });
+
+  it('titre setext --- : vidé (inerte pour LT) ; liste « - item » : conservée', () => {
+    const outSetext = stripForSpellcheck(mdState('Titre\n---\n\ncorps'));
+    expect(outSetext).not.toContain('---');
+    expect(outSetext).toContain('Titre');
+    expect(outSetext).toContain('corps');
+
+    const docList = '- item\n- autre';
+    expect(stripForSpellcheck(mdState(docList))).toBe(docList);
+  });
+
+  it('ligne « |:---| » dans un bloc code : fusion en une seule région', () => {
+    const doc = 'avant\n\n```\n|:---|\n```\n\n| X |\n|---|\n| y |';
+    // Bloc code (avec le |:---| interne) = 1 région ; séparateur du div...
+    // ici séparateur du tableau réel = 2e région → 2 régions au total.
+    expect(strippedRanges(mdState(doc))).toHaveLength(2);
+  });
+
+  it('linter : les matches sur la ligne de séparation sont écartés, les cellules conservés', async () => {
+    const doc = '| Outil | Note |\n|:---|---:|\n| Wireshark | bonjoure |';
+    const fetchSpellcheck = vi.fn(async (): Promise<SpellcheckResponse> => ({
+      available: true,
+      language: 'fr',
+      matches: [
+        { from: 17, to: 19, message: 'deux-points', severity: 'warning', replacements: [] },
+        { from: 43, to: 51, message: 'bonjoure', severity: 'error', replacements: ['bonjour'] },
+      ],
+    }));
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdownExtensions(), spellcheckLinter(fetchSpellcheck)],
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const ranges: string[] = [];
+    forEachDiagnostic(view.state, (diagnostic) => ranges.push(`${diagnostic.from}-${diagnostic.to}`));
+    view.destroy();
+    expect(fetchSpellcheck).toHaveBeenCalledTimes(1);
+    // Le match 17-19 (« |: » de la ligne de séparation) est écarté (D34) ;
+    // le match 43-51 (contenu de cellule) est conservé.
+    expect(ranges).toEqual(['43-51']);
+  });
+});
