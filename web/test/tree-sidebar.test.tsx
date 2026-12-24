@@ -12,7 +12,7 @@
 
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/api', () => ({
   api: {
@@ -43,6 +43,7 @@ import {
   formatBytes,
   initialTreeOpen,
   TREE_OPEN_STORAGE_KEY,
+  TREE_POLL_MS,
   TreeSidebar,
   useTreeOpen,
   type TreeSidebarProps,
@@ -51,6 +52,9 @@ import { GuestPage } from '../src/pages/GuestPage';
 
 const DOC_CURRENT = { id: '11111111-1111-4111-8111-111111111111', title: 'Doc courant', updatedAt: '2026-12-16T10:00:00.000Z' };
 const DOC_OTHER = { id: '22222222-2222-4222-8222-222222222222', title: 'Doc autre', updatedAt: '2026-12-15T10:00:00.000Z' };
+/** Document créé par un AUTRE membre pendant que l'onglet est ouvert
+ *  (bug 2026-12-24 — actualisation périodique de l'arborescence). */
+const DOC_REMOTE = { id: '55555555-5555-4555-8555-555555555555', title: 'Doc créé par un autre', updatedAt: '2026-12-24T10:00:00.000Z' };
 const PROJECT_ID = '44444444-4444-4444-8444-444444444444';
 const ASSET = {
   id: '33333333-3333-4333-8333-333333333333',
@@ -463,6 +467,57 @@ describe('TreeSidebar — utilisateur authentifié', () => {
   });
 });
 
+describe('TreeSidebar — actualisation périodique (bug 2026-12-24)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('un document créé par un AUTRE membre apparaît au re-polling', async () => {
+    vi.useFakeTimers();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    // Chargement initial (flush des microtasks sous faux timers).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.listDocuments).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy();
+
+    // Un autre membre crée un document : le poll suivant rapporte la
+    // liste mise à jour — sans navigation ni rechargement de page.
+    vi.mocked(api.listDocuments).mockResolvedValue({ items: [DOC_REMOTE, DOC_CURRENT, DOC_OTHER] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TREE_POLL_MS);
+    });
+
+    expect(api.listDocuments).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId(`tree-doc-${DOC_REMOTE.id}`)).toBeTruthy();
+  });
+
+  it('une image téléversée par un autre membre apparaît au re-polling', async () => {
+    vi.useFakeTimers();
+    renderSidebar({ showDocuments: true, canInsert: true, onInsert: vi.fn() });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.listDocumentAssets).toHaveBeenCalledTimes(1);
+
+    const remoteAsset = {
+      id: '66666666-6666-4666-8666-666666666666',
+      filename: 'capture.png',
+      mime: 'image/png',
+      byteSize: 1024,
+      createdAt: '2026-12-24T11:00:00.000Z',
+    };
+    vi.mocked(api.listDocumentAssets).mockResolvedValue([ASSET, remoteAsset]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TREE_POLL_MS);
+    });
+
+    expect(api.listDocumentAssets).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId(`tree-asset-${remoteAsset.id}`)).toBeTruthy();
+  });
+});
+
 describe('TreeSidebar — garde invité', () => {
   it('invité : aucune section Documents, section Images présente', async () => {
     renderSidebar({ showDocuments: false, canInsert: true, shareToken: 'tok-abc', onInsert: vi.fn() });
@@ -478,6 +533,10 @@ describe('TreeSidebar — garde invité', () => {
 });
 
 describe('GuestPage — arborescence', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('invité lecture seule : panneau replié par défaut, bascule, Documents du projet + Images, clic = copie', async () => {
     vi.mocked(api.resolveShare).mockResolvedValue({
       projectId: PROJECT_ID,
@@ -537,5 +596,39 @@ describe('GuestPage — arborescence', () => {
         `![photo](asset:${ASSET.id})`,
       ),
     );
+  });
+
+  it('un document créé par un membre apparaît chez l\'invité au re-polling', async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      projectId: PROJECT_ID,
+      projectName: 'Projet partagé',
+      role: 'read',
+      documents: [DOC_CURRENT],
+    });
+    renderGuest('/s/tok-poll?pseudo=Alice');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.resolveShare).toHaveBeenCalledTimes(1);
+
+    // Un membre crée un document : la résolution suivante l'inclut —
+    // l'invité le voit sans recharger le lien.
+    vi.mocked(api.resolveShare).mockResolvedValue({
+      projectId: PROJECT_ID,
+      projectName: 'Projet partagé',
+      role: 'read',
+      documents: [DOC_REMOTE, DOC_CURRENT],
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TREE_POLL_MS);
+    });
+
+    expect(api.resolveShare).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('toggle-tree'));
+    expect(screen.getByTestId(`tree-doc-${DOC_REMOTE.id}`)).toBeTruthy();
+    // Le document OUVERT est conservé (pas de recréation du provider sur
+    // un poll sans changement de document).
+    expect(screen.getByTestId(`tree-doc-${DOC_CURRENT.id}`)).toBeTruthy();
   });
 });

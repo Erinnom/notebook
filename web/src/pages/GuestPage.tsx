@@ -39,7 +39,7 @@ import { useRender, type RenderApi } from '../preview/useRender';
 import { Button, ErrorNotice, Field, Spinner } from '../components/ui';
 import { ImageDialog } from '../components/ImageDialog';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { TreeSidebar, useTreeOpen } from '../components/TreeSidebar';
+import { TreeSidebar, TREE_POLL_MS, useTreeOpen } from '../components/TreeSidebar';
 import { YamlHeaderPanel } from '../components/YamlHeaderPanel';
 import { useToasts, ToastStack } from '../components/Toast';
 
@@ -73,21 +73,58 @@ export function GuestPage() {
   const editorViewRef = useRef<EditorView | null>(null);
 
   // ---- résolution du lien (public) ----------------------------------------
+  // Re-périodique (TREE_POLL_MS, même motif que l'arborescence) : les
+  // documents créés par les membres du projet partagé atteignent l'invité
+  // sans rechargement (bug 2026-12-24 — « ne s'actualise pas pour tout le
+  // monde »). Le document OUVERT n'est jamais réinitialisé par un poll :
+  // il n'est choisi qu'à la PREMIÈRE résolution, puis conservé s'il existe
+  // toujours dans la liste (sinon on retombe sur le plus récent).
   useEffect(() => {
     const controller = new AbortController();
-    void api
-      .resolveShare(token, controller.signal)
-      .then((resolved) => {
-        setResolution(resolved);
-        // Le premier élément est le document le plus récemment modifié
-        // (tri `updated_at DESC` côté server).
-        setActiveDocId(resolved.documents[0]?.id ?? null);
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        setResolveError(errorMessage(error));
-      });
-    return () => controller.abort();
+    const fetchResolution = (first: boolean): void => {
+      void api
+        .resolveShare(token, controller.signal)
+        .then((resolved) => {
+          // Pas de nouvelle référence si rien n'a changé : `resolution` est
+          // une dépendance de l'effet provider (WS) — un objet neuf à chaque
+          // poll le détruirait et le recréerait toutes les TREE_POLL_MS.
+          setResolution((previous) =>
+            previous !== null &&
+            previous.projectId === resolved.projectId &&
+            previous.projectName === resolved.projectName &&
+            previous.role === resolved.role &&
+            JSON.stringify(previous.documents) === JSON.stringify(resolved.documents)
+              ? previous
+              : resolved,
+          );
+          if (first) {
+            // Le premier élément est le document le plus récemment modifié
+            // (tri `updated_at DESC` côté server).
+            setActiveDocId(resolved.documents[0]?.id ?? null);
+          } else {
+            setActiveDocId((previous) =>
+              previous !== null && resolved.documents.some((document) => document.id === previous)
+                ? previous
+                : (resolved.documents[0]?.id ?? null),
+            );
+          }
+        })
+        .catch((error) => {
+          if (controller.signal.aborted) return;
+          // Erreur au premier chargement : écran d'erreur ; sur un poll,
+          // on garde la dernière résolution connue (pas d'écran d'erreur
+          // éphémère).
+          if (first) setResolveError(errorMessage(error));
+        });
+    };
+    fetchResolution(true);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) fetchResolution(false);
+    }, TREE_POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
   }, [token]);
 
   // ---- bundle Yjs (StrictMode-safe) ----------------------------------------

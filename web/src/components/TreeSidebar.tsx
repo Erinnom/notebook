@@ -40,6 +40,15 @@ import { imageAltFromFilename, imageMarkdown } from '../editor/images';
 export const TREE_OPEN_STORAGE_KEY = 'nb.tree-open';
 /** Au-dessus de cette largeur (viewport), le panneau est ouvert par défaut. */
 export const TREE_WIDE_MIN_PX = 1280;
+/**
+ * Période de re-fetch des listes (documents + images) : bug utilisateur
+ * 2026-12-24 — « la création d'un nouveau document dans un projet partagé ne
+ * s'actualise pas pour tout le monde, de même pour les images ». Les
+ * créations D'AUTRES utilisateurs n'atteignaient l'arborescence qu'au
+ * montage/navigation : re-périodique REST (même pattern que le statut de
+ * rendu — aucun push WS, aucune dépendance nouvelle), suspendu onglet caché.
+ */
+export const TREE_POLL_MS = 10_000;
 
 /**
  * État initial du panneau : valeur mémorisée (localStorage) sinon ouvert si le
@@ -186,19 +195,30 @@ export function TreeSidebar({
   // ouvert sont listés ; `projectId` null (document hérité non rattaché) →
   // listing sans filtre (comportement antérieur). L'invité (D17) fournit
   // `externalDocuments` : aucun appel REST ici.
+  // Re-périodique (TREE_POLL_MS) : les documents créés par d'AUTRES membres
+  // du projet partagé apparaissent sans navigation manuelle (bug 2026-12-24).
   useEffect(() => {
     if (!showDocuments || externalDocuments !== undefined) return undefined;
     const controller = new AbortController();
-    void api
-      .listDocuments(projectId ? { projectId } : {}, controller.signal)
-      .then((list) => {
-        if (!controller.signal.aborted) setDocuments(list.items);
-      })
-      .catch(() => {
-        // Listing non bloquant : le panneau reste utilisable sans la section.
-        if (!controller.signal.aborted) setDocuments([]);
-      });
-    return () => controller.abort();
+    const fetchList = (): void => {
+      void api
+        .listDocuments(projectId ? { projectId } : {}, controller.signal)
+        .then((list) => {
+          if (!controller.signal.aborted) setDocuments(list.items);
+        })
+        .catch(() => {
+          // Listing non bloquant : le panneau reste utilisable sans la section.
+          if (!controller.signal.aborted) setDocuments([]);
+        });
+    };
+    fetchList();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) fetchList();
+    }, TREE_POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
     // `documentId` en dépendances : la navigation /doc/a → /doc/b (création
     // d'un document depuis la page) réutilise le composant — sans elle, un
     // NOUVEAU document n'apparaît pas dans l'arborescence (brief 2026-12-17).
@@ -262,23 +282,34 @@ export function TreeSidebar({
 
   // ---- liste des images du document ouvert --------------------------------
   // `refreshToken` déclenche un re-fetch après un téléversement (l'insertion
-  // passe par onInsert côté page, qui incrémenta le jeton).
+  // passe par onInsert côté page, qui incrémenta le jeton). Re-périodique
+  // (TREE_POLL_MS) : les images téléversées par d'AUTRES membres apparaissent
+  // aussi sans action (bug 2026-12-24 — périmètre projet, D30).
   useEffect(() => {
     const controller = new AbortController();
-    void api
-      .listDocumentAssets(documentId, { shareToken, signal: controller.signal })
-      .then((list) => {
-        if (!controller.signal.aborted) {
-          setAssets(list);
-          setError(null);
-        }
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setAssets([]);
-        setError('Images illisibles.');
-      });
-    return () => controller.abort();
+    const fetchAssets = (): void => {
+      void api
+        .listDocumentAssets(documentId, { shareToken, signal: controller.signal })
+        .then((list) => {
+          if (!controller.signal.aborted) {
+            setAssets(list);
+            setError(null);
+          }
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setAssets([]);
+          setError('Images illisibles.');
+        });
+    };
+    fetchAssets();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) fetchAssets();
+    }, TREE_POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
   }, [documentId, shareToken, refreshToken]);
 
   const handleCopy = useCallback(
