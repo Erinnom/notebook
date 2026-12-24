@@ -2,7 +2,7 @@
 
 Toutes les versions notables de ce projet sont consignées ici.
 
-## Non publié
+## 1.1.1 — 2026-12-24
 
 - **Correction OIDC : `code_verifier` transmis au endpoint de token** — le
   callback échangeait le code SANS verifier PKCE (vérification S256 en échec
